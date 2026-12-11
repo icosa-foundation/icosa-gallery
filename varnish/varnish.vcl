@@ -7,6 +7,17 @@ backend default {
 }
 
 sub vcl_recv {
+    if ((req.method == "GET" || req.method == "HEAD") &&
+        !req.http.Cookie && !req.http.Authorization &&
+        req.url ~ "^/v1/assets/?[?]" && req.url ~ "[?&]time([=&]|$)") {
+        // Work on the query alone: a '?' inside a filter value is literal.
+        // Prefix each field with '&' so repeated and adjacent timestamps are removed.
+        set req.url = regsub(req.url, "^([^?]+)[?]", "\1?&");
+        set req.url = regsuball(req.url, "&time(=[^&]*)?(?=&|$)", "");
+        set req.url = regsub(req.url, "^([^?]+)[?]&", "\1?");
+        set req.url = regsub(req.url, "^([^?]+)[?]$", "\1");
+    }
+
     if(!req.http.X-Forwarded-Proto) {
         if (proxy.is_ssl()) {
             set req.http.X-Forwarded-Proto = "https";
