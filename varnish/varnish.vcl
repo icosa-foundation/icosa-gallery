@@ -1,12 +1,16 @@
 vcl 4.0;
 import proxy;
+import dynamic;
 
-backend default {
-    .host = "django";
-    .port = "8000";
+backend default none;
+
+sub vcl_init {
+    new django = dynamic.director(port = "8000", ttl = 5s);
 }
 
 sub vcl_recv {
+    set req.backend_hint = django.backend("django");
+
     if ((req.method == "GET" || req.method == "HEAD") &&
         !req.http.Cookie && !req.http.Authorization &&
         req.url ~ "^/v1/assets/?[?]" && req.url ~ "[?&]time([=&]|$)") {
