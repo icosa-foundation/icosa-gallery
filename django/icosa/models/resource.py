@@ -115,7 +115,9 @@ class Resource(models.Model):
 
     @property
     def is_cors_allowed(self):
-        cors_allow_list = get_cached_cors_allow_list()
+        return self.is_cors_allowed_for(get_cached_cors_allow_list())
+
+    def is_cors_allowed_for(self, cors_allow_list):
         cache_key = f"resource_is_cors_allowed-{self.pk}-{cors_allow_list}"
 
         is_allowed = cache.get(cache_key, None)

@@ -108,7 +108,9 @@ class Format(models.Model):
 
     @property
     def is_cors_allowed(self):
-        cors_allow_list = get_cached_cors_allow_list()
+        return self.is_cors_allowed_for(get_cached_cors_allow_list())
+
+    def is_cors_allowed_for(self, cors_allow_list):
         # A SQL union would discard the resources prefetched for asset lists.
         resources = list(self.resource_set.all())
         if self.root_resource:
@@ -122,7 +124,7 @@ class Format(models.Model):
             return is_allowed
 
         # We got nothing back from the cache; let's compute the value.
-        disallowed_list = [not x.is_cors_allowed for x in resources]
+        disallowed_list = [not x.is_cors_allowed_for(cors_allow_list) for x in resources]
         is_disallowed = any(disallowed_list)
 
         # NOTE(james): Purely so I leave parsing double-negatives in my head until the very end.

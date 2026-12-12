@@ -6,6 +6,7 @@ from django.urls import reverse_lazy
 from icosa.helpers.file import VALID_FORMAT_STRINGS
 from icosa.model_mixins import MOD_HIDDEN
 from icosa.models import PUBLIC, Asset, AssetCollection
+from icosa.models.helpers import get_cached_cors_allow_list
 from ninja import Field, ModelSchema, Schema
 from pydantic import EmailStr
 
@@ -115,8 +116,13 @@ class AssetFormat(Schema):
     isCorsAllowed: bool
 
     @staticmethod
-    def resolve_isCorsAllowed(obj):
-        return obj.is_cors_allowed
+    def resolve_isCorsAllowed(obj, context=None):
+        if context is None:
+            return obj.is_cors_allowed
+        # Ninja shares the validation context across all formats in this response.
+        if "cors_allow_list" not in context:
+            context["cors_allow_list"] = get_cached_cors_allow_list()
+        return obj.is_cors_allowed_for(context["cors_allow_list"])
 
     @staticmethod
     def resolve_formatComplexity(obj):
