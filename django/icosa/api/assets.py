@@ -2,7 +2,7 @@ import re
 from typing import List
 
 from constance import config
-from django.db.models import Prefetch, Q
+from django.db.models import F, Prefetch, Q, QuerySet, Subquery
 from ninja import Query, Router
 from ninja.decorators import decorate_view
 from ninja.pagination import paginate
@@ -26,6 +26,7 @@ from icosa.models import (
 from icosa.views.decorators import cache_per_user
 
 from .filters import (
+    FilterOrder,
     FiltersAsset,
     FiltersOrder,
     filter_and_sort_assets,
@@ -86,6 +87,21 @@ def asset_upload_state(
     return asset
 
 
+class PublicAssetPagination(AssetPagination):
+    def paginate_queryset(self, queryset, pagination, **params):
+        order = params.get("order")
+        sort = (order.orderBy or order.order_by) if order else None
+        if not isinstance(queryset, QuerySet) or sort != FilterOrder.NEWEST:
+            return super().paginate_queryset(queryset, pagination, **params)
+
+        queryset = queryset.order_by(F("create_time").desc(nulls_last=True), "pk")
+        result = super().paginate_queryset(queryset, pagination, **params)
+        # Apply LIMIT/OFFSET to narrow rows before loading assets and their owners.
+        page_ids = result[self.items_attribute].values("pk")
+        result[self.items_attribute] = queryset.filter(pk__in=Subquery(page_ids))
+        return result
+
+
 @router.get(
     "",
     response=List[AssetSchema],
@@ -99,7 +115,7 @@ def asset_upload_state(
     **COMMON_ROUTER_SETTINGS,
     url_name="asset_list",
 )
-@paginate(AssetPagination)
+@paginate(PublicAssetPagination)
 @decorate_view(cache_per_user(DEFAULT_CACHE_SECONDS))
 def get_assets(
     request,
