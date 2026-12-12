@@ -109,7 +109,10 @@ class Format(models.Model):
     @property
     def is_cors_allowed(self):
         cors_allow_list = get_cached_cors_allow_list()
-        resources = self.get_all_resources()
+        # A SQL union would discard the resources prefetched for asset lists.
+        resources = list(self.resource_set.all())
+        if self.root_resource:
+            resources.append(self.root_resource)
         resource_pks = "-".join([str(x.pk) for x in resources])
         cache_key = f"format_is_cors_allowed-{self.pk}-{resource_pks}-{cors_allow_list}"
 

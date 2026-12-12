@@ -181,7 +181,7 @@ class AssetSchema(ModelSchema):
 
     @staticmethod
     def resolve_formats(obj, context):
-        return [f for f in obj.format_set.filter(format_type__in=VALID_FORMAT_STRINGS)]
+        return [f for f in obj.format_set.all() if f.format_type in VALID_FORMAT_STRINGS]
 
     @staticmethod
     def resolve_tags(obj):

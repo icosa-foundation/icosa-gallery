@@ -1,7 +1,7 @@
 from enum import Enum, auto
 from typing import List, Optional
 
-from django.db.models import F, Q
+from django.db.models import F, Prefetch, Q
 from django.db.models.query import QuerySet
 from ninja import Field, FilterSchema, Schema
 from ninja.errors import HttpError
@@ -366,7 +366,10 @@ def filter_and_sort_assets(
             .select_related("owner")
             .prefetch_related(
                 "resource_set",
-                "format_set",
+                Prefetch(
+                    "format_set",
+                    queryset=Format.objects.select_related("root_resource").prefetch_related("resource_set"),
+                ),
                 "tags",
             )
             .distinct()
