@@ -55,6 +55,7 @@ services:
       - 80:80
       - 443:443
     volumes:
+      - ./nginx/asset-detail-limit.conf:/etc/nginx/conf.d/asset-detail-limit.conf:ro
       - ./nginx/templates/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - static:/static:ro
       - gallery-media:/media:ro

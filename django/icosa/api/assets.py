@@ -33,7 +33,6 @@ from .schema import (
     AssetSchema,
     AssetStateSchema,
 )
-from .throttling import AssetDetailBurstThrottle, throttle_rules
 
 router = Router()
 
@@ -44,7 +43,6 @@ IMAGE_REGEX = re.compile("(jpe?g|tiff?|png|webp|bmp)")
 @router.get(
     "/{str:asset_url}",
     response=AssetSchema,
-    throttle=[*throttle_rules, AssetDetailBurstThrottle()],
     **COMMON_ROUTER_SETTINGS,
 )
 def get_asset(
