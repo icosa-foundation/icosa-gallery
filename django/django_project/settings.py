@@ -111,8 +111,12 @@ if (
             "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
         },
     }
+    b2_host = f"s3.{DJANGO_STORAGE_REGION_NAME}.backblazeb2.com"
     if DJANGO_STORAGE_CUSTOM_DOMAIN:
         STORAGES["default"]["OPTIONS"].update({"custom_domain": DJANGO_STORAGE_CUSTOM_DOMAIN})
+    elif DJANGO_STORAGE_URL.rstrip("/") == f"https://{b2_host}":
+        # Build public B2 URLs without initializing an S3 client in each request thread.
+        STORAGES["default"]["OPTIONS"]["custom_domain"] = f"{b2_host}/{DJANGO_STORAGE_BUCKET_NAME}"
     # Special case for Backblaze B2, which doesn't support `x-amz-checksum-*`
     # headers. See here (at time of writing):
     # https://www.backblaze.com/docs/cloud-storage-s3-compatible-api#unsupported-features
