@@ -174,16 +174,20 @@ class IcosaPagination(AsyncPaginationBase):
             page_token = DEFAULT_PAGE_TOKEN
 
         offset = (page_token - 1) * page_size
-        count = self._items_count(self._count_source(queryset))
+        items, count, has_next = self._get_page(queryset, offset, page_size, **params)
         pagination_data = {
-            self.items_attribute: queryset[offset : offset + page_size],
+            self.items_attribute: items,
             "totalSize": count,
         }
-        if offset + page_size < count:
+        if has_next:
             pagination_data.update({
                 "nextPageToken": str(page_token + 1),
             })
         return pagination_data
+
+    def _get_page(self, queryset, offset, page_size, **params):
+        count = self._items_count(self._count_source(queryset))
+        return queryset[offset : offset + page_size], count, offset + page_size < count
 
     async def apaginate_queryset(
         self,

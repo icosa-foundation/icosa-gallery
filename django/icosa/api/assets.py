@@ -1,7 +1,9 @@
+import hashlib
 import re
 from typing import List
 
 from constance import config
+from django.core.cache import cache
 from django.db.models import F, Prefetch, Q, QuerySet, Subquery
 from django.views.decorators.cache import never_cache
 from ninja import Query, Router
@@ -100,28 +102,57 @@ def asset_upload_state(
 
 
 class PublicAssetPagination(AssetPagination):
-    def paginate_queryset(self, queryset, pagination, **params):
-        result = self._page(queryset, pagination, **params)
-        assets = result[self.items_attribute]
-        if isinstance(assets, QuerySet) and params.get("request") is not None:
-            _prefetch_cors_permissions(params["request"], assets)
-        return result
+    def _get_page(self, queryset, offset, page_size, **params):
+        if not isinstance(queryset, QuerySet):
+            return super()._get_page(queryset, offset, page_size, **params)
 
-    def _page(self, queryset, pagination, **params):
         order = params.get("order")
         sort = (order.orderBy or order.order_by) if order else None
-        if not isinstance(queryset, QuerySet) or sort not in (None, FilterOrder.NEWEST):
-            return super().paginate_queryset(queryset, pagination, **params)
-
         if sort is None:
             queryset = queryset.order_by("pk")
-        else:
+        elif sort == FilterOrder.NEWEST:
             queryset = queryset.order_by(F("create_time").desc(nulls_last=True), "pk")
-        result = super().paginate_queryset(queryset, pagination, **params)
-        # Apply LIMIT/OFFSET to narrow rows before loading assets and their owners.
-        page_ids = result[self.items_attribute].values("pk")
-        result[self.items_attribute] = queryset.filter(pk__in=Subquery(page_ids))
-        return result
+
+        # One extra row decides whether to continue, even when the total is stale.
+        page = queryset[offset : offset + page_size + 1]
+        if sort in (None, FilterOrder.NEWEST):
+            # Apply LIMIT/OFFSET to narrow rows before loading assets and their owners.
+            page = queryset.filter(pk__in=Subquery(page.values("pk")))
+        assets = list(page)
+        has_next = len(assets) > page_size
+        request = params.get("request")
+        if has_next:
+            assets.pop()
+            count = self._public_count(queryset, request, offset + page_size + 1)
+        elif assets or not offset:
+            count = offset + len(assets)
+        else:
+            # An empty page beyond the end doesn't tell us the actual total.
+            count = self._count_source(queryset).count()
+
+        if request is not None:
+            _prefetch_cors_permissions(request, assets)
+        return assets, count, has_next
+
+    def _public_count(self, queryset, request, minimum):
+        source = self._count_source(queryset).order_by()
+        if (
+            request is None
+            or request.user.is_authenticated
+            or getattr(request, "auth", None)
+            or request.headers.get("Authorization")
+        ):
+            return source.count()
+
+        # Include the effective filters and visibility rules, independent of sort and page.
+        query = source.query.sql_with_params()
+        digest = hashlib.sha256(repr(query).encode()).hexdigest()
+        key = f"public-asset-count:{digest}"
+        count = cache.get(key)
+        if count is None or count < minimum:
+            count = source.count()
+            cache.set(key, count, 60)
+        return count
 
 
 @router.get(
