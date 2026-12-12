@@ -2,7 +2,7 @@ import re
 from typing import List
 
 from constance import config
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from ninja import Query, Router
 from ninja.decorators import decorate_view
 from ninja.pagination import paginate
@@ -21,6 +21,7 @@ from icosa.models import (
     PRIVATE,
     PUBLIC,
     Asset,
+    Format,
 )
 from icosa.views.decorators import cache_per_user
 
@@ -50,7 +51,17 @@ def get_asset(
     asset_url: str,
 ):
     try:
-        asset = Asset.objects.get(url=asset_url)
+        asset = (
+            Asset.objects.select_related("owner")
+            .prefetch_related(
+                Prefetch(
+                    "format_set",
+                    queryset=Format.objects.select_related("root_resource").prefetch_related("resource_set"),
+                ),
+                "tags",
+            )
+            .get(url=asset_url)
+        )
     except Asset.DoesNotExist:
         raise NOT_FOUND
     if config.HIDE_REPORTED_ASSETS and asset.moderation_state in MOD_HIDDEN:
