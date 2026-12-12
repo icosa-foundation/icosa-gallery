@@ -23,6 +23,7 @@ from icosa.models import (
     Asset,
     Format,
 )
+from icosa.models.helpers import get_cached_cors_allow_list
 from icosa.views.decorators import cache_per_user
 
 from .filters import (
@@ -40,6 +41,15 @@ router = Router()
 
 
 IMAGE_REGEX = re.compile("(jpe?g|tiff?|png|webp|bmp)")
+
+
+def _prefetch_cors_permissions(request, assets):
+    # Only batch CORS flags for formats in this request's visible results.
+    formats = [fmt for asset in assets for fmt in AssetSchema.resolve_formats(asset, None)]
+    if not formats:
+        return
+    allow_list = get_cached_cors_allow_list()
+    request._asset_cors_permissions = (allow_list, Format.cached_cors_permissions(formats, allow_list))
 
 
 @router.get(
@@ -69,6 +79,7 @@ def get_asset(
         raise NOT_FOUND
     if asset.visibility in [ARCHIVED, PRIVATE]:
         raise NOT_FOUND
+    _prefetch_cors_permissions(request, [asset])
     return asset
 
 
@@ -89,6 +100,13 @@ def asset_upload_state(
 
 class PublicAssetPagination(AssetPagination):
     def paginate_queryset(self, queryset, pagination, **params):
+        result = self._page(queryset, pagination, **params)
+        assets = result[self.items_attribute]
+        if isinstance(assets, QuerySet) and params.get("request") is not None:
+            _prefetch_cors_permissions(params["request"], assets)
+        return result
+
+    def _page(self, queryset, pagination, **params):
         order = params.get("order")
         sort = (order.orderBy or order.order_by) if order else None
         if not isinstance(queryset, QuerySet) or sort not in (None, FilterOrder.NEWEST):

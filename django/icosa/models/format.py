@@ -110,15 +110,26 @@ class Format(models.Model):
     def is_cors_allowed(self):
         return self.is_cors_allowed_for(get_cached_cors_allow_list())
 
-    def is_cors_allowed_for(self, cors_allow_list):
+    def _cors_resources(self):
         # A SQL union would discard the resources prefetched for asset lists.
         resources = list(self.resource_set.all())
         if self.root_resource:
             resources.append(self.root_resource)
-        resource_pks = "-".join([str(x.pk) for x in resources])
-        cache_key = f"format_is_cors_allowed-{self.pk}-{resource_pks}-{cors_allow_list}"
+        return resources
 
-        is_allowed = cache.get(cache_key, None)
+    def _cors_cache_key(self, resources, cors_allow_list):
+        resource_pks = "-".join(str(x.pk) for x in resources)
+        return f"format_is_cors_allowed-{self.pk}-{resource_pks}-{cors_allow_list}"
+
+    @staticmethod
+    def cached_cors_permissions(formats, cors_allow_list):
+        keys = [fmt._cors_cache_key(fmt._cors_resources(), cors_allow_list) for fmt in formats]
+        return cache.get_many(keys) if keys else {}
+
+    def is_cors_allowed_for(self, cors_allow_list, permissions=None):
+        resources = self._cors_resources()
+        cache_key = self._cors_cache_key(resources, cors_allow_list)
+        is_allowed = cache.get(cache_key) if permissions is None else permissions.get(cache_key)
 
         if is_allowed is not None:
             return is_allowed

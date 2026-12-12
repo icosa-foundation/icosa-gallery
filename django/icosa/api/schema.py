@@ -119,6 +119,9 @@ class AssetFormat(Schema):
     def resolve_isCorsAllowed(obj, context=None):
         if context is None:
             return obj.is_cors_allowed
+        batch = getattr(context.get("request"), "_asset_cors_permissions", None)
+        if batch is not None:
+            return obj.is_cors_allowed_for(*batch)
         # Ninja shares the validation context across all formats in this response.
         if "cors_allow_list" not in context:
             context["cors_allow_list"] = get_cached_cors_allow_list()
