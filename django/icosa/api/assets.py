@@ -3,6 +3,7 @@ from typing import List
 
 from constance import config
 from django.db.models import F, Prefetch, Q, QuerySet, Subquery
+from django.views.decorators.cache import never_cache
 from ninja import Query, Router
 from ninja.decorators import decorate_view
 from ninja.pagination import paginate
@@ -89,7 +90,7 @@ def get_asset(
     **COMMON_ROUTER_SETTINGS,
     include_in_schema=False,  # TODO, should this be advertised?
 )
-@decorate_view(cache_per_user(DEFAULT_CACHE_SECONDS))
+@decorate_view(never_cache)
 def asset_upload_state(
     request,
     asset_url: str,
