@@ -289,7 +289,7 @@ else:
             "OPTIONS": {
                 "pool": {
                     "min_size": 2,
-                    "max_size": 90,
+                    "max_size": 30,
                     "timeout": 30,
                 }
             },
