@@ -91,10 +91,13 @@ class PublicAssetPagination(AssetPagination):
     def paginate_queryset(self, queryset, pagination, **params):
         order = params.get("order")
         sort = (order.orderBy or order.order_by) if order else None
-        if not isinstance(queryset, QuerySet) or sort != FilterOrder.NEWEST:
+        if not isinstance(queryset, QuerySet) or sort not in (None, FilterOrder.NEWEST):
             return super().paginate_queryset(queryset, pagination, **params)
 
-        queryset = queryset.order_by(F("create_time").desc(nulls_last=True), "pk")
+        if sort is None:
+            queryset = queryset.order_by("pk")
+        else:
+            queryset = queryset.order_by(F("create_time").desc(nulls_last=True), "pk")
         result = super().paginate_queryset(queryset, pagination, **params)
         # Apply LIMIT/OFFSET to narrow rows before loading assets and their owners.
         page_ids = result[self.items_attribute].values("pk")
