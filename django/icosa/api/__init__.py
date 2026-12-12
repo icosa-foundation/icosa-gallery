@@ -168,13 +168,9 @@ class IcosaPagination(AsyncPaginationBase):
 
         offset = (page_token - 1) * page_size
         count = self._items_count(queryset)
-        if type(queryset) is list:
-            queryset_count = len(queryset)
-        else:
-            queryset_count = queryset.count()
         pagination_data = {
             self.items_attribute: queryset[offset : offset + page_size],
-            "totalSize": queryset_count,
+            "totalSize": count,
         }
         if offset + page_size < count:
             pagination_data.update({
