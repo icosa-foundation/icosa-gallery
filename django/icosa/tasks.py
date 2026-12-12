@@ -137,3 +137,10 @@ def try_send_moderation_notifications():
 @db_periodic_task(crontab(minute="*/5"))
 def clean_stuck_uploading():
     Asset.clean_stuck_uploading()
+
+
+@db_task()
+def queue_backfill_imm_triangle_counts(format_ids, dry_run=False):
+    from icosa.helpers.backfill_imm import backfill_imm_triangle_counts
+
+    return backfill_imm_triangle_counts(format_ids, dry_run=dry_run)
