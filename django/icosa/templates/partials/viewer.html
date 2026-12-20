@@ -206,6 +206,7 @@
             audio: true,
         });
         immNavigation = viewer.getImmNavigation();
+        document.dispatchEvent(new CustomEvent("imm-loaded", { detail: viewer.immAsset }));
     } else {
         console.error("Unsupported file format: " + formatType);
     }

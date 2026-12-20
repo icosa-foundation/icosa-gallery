@@ -5,6 +5,26 @@
 {% load static %}
 
 {% block extrahead %}
+<style>
+    #imm-thumbnails .viewpoint-choices {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+        gap: .5rem;
+        margin-bottom: .5rem;
+    }
+    #imm-thumbnails .viewpoint-choices button {
+        color: inherit;
+        background: transparent;
+        padding: .2rem;
+        border: 2px solid transparent;
+        border-radius: .35rem;
+        overflow-wrap: anywhere;
+    }
+    #imm-thumbnails .viewpoint-choices button[aria-pressed="true"] {
+        border-color: currentColor;
+    }
+    #imm-thumbnails img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+</style>
 {% endblock extrahead %}
 
 {% block banner %}
@@ -26,11 +46,12 @@
             <form method="post" enctype="multipart/form-data" novalidate>
                 {% csrf_token %}
                 {% for field in form %}
-                    {% if field.name != "thumbnail_override" %}
-                        <div class="field-group">
-                            {% include "partials/edit_asset_field.html" %}
-                        </div>
-                    {% endif %}
+                    <div class="field-group">
+                        {% include "partials/edit_asset_field.html" %}
+                        {% if field.name == "thumbnail" and asset.preview_image %}
+                            <small>An administrator’s preview image takes precedence in gallery listings.</small>
+                        {% endif %}
+                    </div>
                 {% endfor %}
                 <button type="submit" class="btn btn-primary">Save</button>
                 <a href="{% url 'icosa:uploads' %}" class="btn btn-secondary">Cancel</a>
@@ -70,7 +91,7 @@
     let thumbnailOverrideTrigger = document.querySelector("input[name='thumbnail_override']");
     let thumbnailOverrideRefresh = document.querySelector("#thumbnail_override_refresh");
     let thumbnailOverrideInput = document.querySelector("input[name='thumbnail_override_image']");
-    let thumbnailSpinner = document.querySelector("#thumbnail-spinner");
+    const hasAdminPreview = {{ asset.preview_image|yesno:"true,false" }};
     let thumbnailPreview = document.querySelector("#thumbnail_override_preview");
     function updateThumbnail() {
         let data = viewer.captureThumbnail(1280, 720);
@@ -91,6 +112,66 @@
         thumbnailOverrideRefresh.addEventListener('click', updateThumbnail, false);
     }
 
+    document.addEventListener("imm-loaded", async ({ detail: asset }) => {
+        const picker = document.getElementById("imm-thumbnails");
+        if (!picker || !asset?.getViewpointThumbnails) return;
+        const preview = document.getElementById("selected-thumbnail");
+        const original = preview.getAttribute("src");
+        const choices = picker.querySelector(".viewpoint-choices");
+        let thumbnails;
+        try {
+            thumbnails = await asset.getViewpointThumbnails();
+        } catch (error) {
+            console.warn("Unable to load IMM thumbnails", error);
+            return;
+        }
+        if (!thumbnails.length) return;
+
+        let selected = null;
+        function select(choice) {
+            selected = choice;
+            thumbnailOverrideTrigger.checked = false;
+            thumbnailOverrideInput.value = "";
+            for (const button of choices.children) {
+                button.setAttribute("aria-pressed", String(button === choice?.button));
+            }
+            const src = choice?.url ?? original;
+            preview.hidden = !src;
+            if (src) preview.src = src;
+            else preview.removeAttribute("src");
+        }
+
+        const defaultId = asset.viewpoints.find(view => view.defaultSpawn)?.id;
+        let initial;
+        const urls = [];
+        for (const { layerId, name, blob } of thumbnails) {
+            const button = document.createElement("button");
+            button.type = "button";
+            const image = new Image();
+            image.alt = "";
+            const url = URL.createObjectURL(blob);
+            urls.push(url);
+            image.src = url;
+            button.append(image, name || `View ${layerId}`);
+            const choice = { button, url, blob, layerId };
+            button.addEventListener("click", () => select(choice));
+            choices.append(button);
+            if (layerId === defaultId) initial = choice;
+        }
+        picker.querySelector("button.btn-secondary").addEventListener("click", () => select(null));
+        if (!thumbnailOverrideTrigger.checked) select(original || hasAdminPreview ? null : initial);
+        picker.hidden = false;
+
+        picker.closest("form").addEventListener("formdata", ({ formData }) => {
+            if (!selected || thumbnailOverrideTrigger.checked) return;
+            const ext = selected.blob.type === "image/jpeg" ? "jpg" : "png";
+            formData.set("thumbnail", selected.blob, `view-${selected.layerId}.${ext}`);
+        });
+        window.addEventListener("pagehide", event => {
+            if (!event.persisted) urls.forEach(url => URL.revokeObjectURL(url));
+        });
+    }, { once: true });
+
     function handlePublishChoices(event) {
         let el = event.target;
         license = el.value;
@@ -98,6 +179,7 @@
         wrap.innerHTML = '<li id="draft-mode"><button type="submit" name="_save_private" class="dropdown-item">Save as Draft</button></li>';
         let draftMode = wrap.firstChild;
         let publishMode = document.querySelector("#publish-mode");
+        if (!publishMode) return;
         let assetVisibility = "{{ asset.visibility }}";
 
         if ( license === "" || license === "ALL_RIGHTS_RESERVED" || assetVisibility === "PRIVATE") {
