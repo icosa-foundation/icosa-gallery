@@ -16,7 +16,7 @@ class TagAutocomplete(autocomplete.Select2QuerySetView):
 
     def get_queryset(self):
         user = self.request.user
-        owner = None
+        owners = AssetOwner.objects.none()
         no_tags = Tag.objects.none()
 
         if user.is_anonymous:
@@ -26,13 +26,13 @@ class TagAutocomplete(autocomplete.Select2QuerySetView):
             qs = Tag.objects.all()
         else:
             try:
-                owner = AssetOwner.objects.get(django_user=user)
+                owners = AssetOwner.objects.filter(django_user=user)
             except AssetOwner.DoesNotExist:
                 return no_tags
 
             asset_tags = list(
                 set(
-                    Asset.objects.filter(owner=owner).values_list(
+                    Asset.objects.filter(owner__in=owners).values_list(
                         "tags",
                         flat=True,
                     )
