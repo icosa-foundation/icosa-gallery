@@ -7,6 +7,19 @@ from icosa.models import Asset, AssetOwner, Tag
 
 @method_decorator(never_cache, name="dispatch")
 class TagAutocomplete(autocomplete.Select2QuerySetView):
+    def has_add_permission(self, request):
+        # If the user has permission anyway, return True
+        default_permission = super().has_add_permission(request)
+        if default_permission:
+            return default_permission
+
+        # Otherwise, use our custom rules to see if they still have permission
+        user = self.request.user
+        if user.is_anonymous:
+            return False
+        # If the user has asset owners, they are allowed to create tags
+        return bool(AssetOwner.objects.filter(django_user=user).count())
+
     def create_object(self, text):
         name = text.strip()
 
