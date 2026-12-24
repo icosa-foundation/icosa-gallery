@@ -5,14 +5,20 @@ ids as targets. This could easily be improved once the final markup is decided.
 
 <div>
     <input type="hidden" name="thumbnail_override_image">
-    <label for="thumbnail_override">Use current viewport as the thumbnail:</label>
+    <label for="id_thumbnail_override">Use current viewport as the thumbnail:</label>
     <input class="input-inline" type="checkbox" name="thumbnail_override" id="id_thumbnail_override">
     <img class="img-preview" src="{% if asset.thumbnail %}{{ asset.thumbnail.url }}{% endif %}" id="thumbnail_override_preview">
     <a href="javascript:void(0)" id="thumbnail_override_refresh">Update</a>
     <div class="thumbnail-widget" id="thumbnail-widget">
-        {% if widget.is_initial %}
-            <img src="{{ widget.value.url }}" alt="Preview" class="img-preview" />
-        {% endif %}
+        <img class="img-preview" alt="Selected thumbnail" id="selected-thumbnail"
+             {% if widget.is_initial %}src="{{ widget.value.url }}"{% else %}hidden{% endif %}>
     </div>
+    <fieldset id="imm-thumbnails" hidden>
+        <legend>Viewpoint thumbnails</legend>
+        <div class="viewpoint-choices"></div>
+        <button type="button" class="btn btn-sm btn-secondary">
+            {% if widget.is_initial %}Keep existing thumbnail{% else %}Use no thumbnail{% endif %}
+        </button>
+    </fieldset>
 </div>
 

@@ -763,11 +763,6 @@ def asset_edit(request, asset_url):
         if form.is_valid():
             with transaction.atomic():
                 asset = form.save(commit=False)
-                override_thumbnail = request.POST.get("thumbnail_override", False)
-                thumbnail_override_image = request.POST.get("thumbnail_override_image", None)
-                if override_thumbnail and thumbnail_override_image:
-                    image_file = b64_to_img(thumbnail_override_image)
-                    asset.thumbnail = image_file
                 form.save_m2m()
                 asset.save(update_timestamps=True)
 

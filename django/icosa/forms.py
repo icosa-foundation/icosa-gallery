@@ -11,7 +11,7 @@ from django.forms.widgets import (
     PasswordInput,
 )
 from django.utils.translation import gettext_lazy as _
-from icosa.helpers.file import validate_mime
+from icosa.helpers.file import b64_to_img, validate_mime
 from icosa.models import (
     PRIVATE,
     PUBLIC,
@@ -110,7 +110,26 @@ class AssetBrokenForm(forms.Form):
     )
 
 
-class AssetPublishForm(forms.ModelForm):
+class AssetThumbnailForm(forms.ModelForm):
+    thumbnail = forms.ImageField(required=False, widget=CustomImageInput)
+
+    def clean_thumbnail(self):
+        thumbnail = self.cleaned_data["thumbnail"]
+        capture = self.data.get("thumbnail_override_image")
+        if self.data.get("thumbnail_override") and capture:
+            try:
+                thumbnail = b64_to_img(capture)
+            except (ValueError, OSError) as exc:
+                raise ValidationError("Invalid viewport capture.") from exc
+        elif "thumbnail" not in self.files:
+            return thumbnail
+        if thumbnail.content_type not in VALID_THUMBNAIL_MIME_TYPES:
+            raise ValidationError("Image is not a png or jpg.")
+        self.instance.thumbnail_contenttype = thumbnail.content_type
+        return thumbnail
+
+
+class AssetPublishForm(AssetThumbnailForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -143,10 +162,11 @@ class AssetPublishForm(forms.ModelForm):
             "name",
             "license",
             "visibility",
+            "thumbnail",
         ]
 
 
-class AssetEditForm(forms.ModelForm):
+class AssetEditForm(AssetThumbnailForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["name"].required = True
@@ -156,8 +176,6 @@ class AssetEditForm(forms.ModelForm):
             (PRIVATE, "Private"),
             (UNLISTED, "Unlisted"),
         ]
-
-        self.fields["thumbnail_override"] = forms.BooleanField(required=False)
 
         #  CC licenses are non-revokable, but are upgradeable. If the license
         # is cc but not in our current menu of options, they can upgrade and so
@@ -187,10 +205,6 @@ class AssetEditForm(forms.ModelForm):
         license = cleaned_data.get("license")
         if self.instance.visibility in ["PUBLIC", "UNLISTED"] and not license:
             self.add_error("license", "Please add a CC License.")
-        thumbnail = cleaned_data.get("thumbnail")
-        if thumbnail:
-            if not validate_mime(next(thumbnail.chunks(chunk_size=2048)), VALID_THUMBNAIL_MIME_TYPES):
-                self.add_error("thumbnail", "Image is not a png or jpg.")
         file = cleaned_data.get("file")
         if file:
             magic_bytes = next(file.chunks(chunk_size=2048))
@@ -206,9 +220,6 @@ class AssetEditForm(forms.ModelForm):
             ):  # TODO: "application/octet-stream" essentially makes this check redundant, but is required for many file types.
                 self.add_error("file", "File type is not supported.")
 
-    thumbnail = forms.FileField(
-        required=False, widget=CustomImageInput
-    )  # No validator needed here; it's on the model field definition.
     # file = forms.FileField(required=False, validators=[FileExtensionValidator(allowed_extensions=ALLOWED_UPLOAD_EXTENSIONS)])  # TODO(james): Put this field back once the asset_edit view is confirmed working
 
     class Meta:
