@@ -7,6 +7,8 @@ from icosa.models import Asset, AssetOwner, Tag
 
 @method_decorator(never_cache, name="dispatch")
 class TagAutocomplete(autocomplete.Select2QuerySetView):
+    # TODO(james) The better way to solve this would be to give all new signups
+    # the correct permissions in the first place.
     def has_add_permission(self, request):
         # If the user has permission anyway, return True
         default_permission = super().has_add_permission(request)
