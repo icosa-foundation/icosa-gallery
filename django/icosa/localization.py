@@ -103,16 +103,12 @@ def load_state(format_id, asset_id, *, lock=True):
     return asset, fmt, resources
 
 
-def update_compatibility(asset):
-    # Only localization needs to check the entire preferred format against
-    # uncommitted file changes. Keep the ordinary gallery save path unchanged.
-    preferred = asset.preferred_viewer_format
-    compatible = False
-    if preferred and preferred.root_resource:
-        allow_list = get_cached_cors_allow_list()
-        compatible = all(r.check_cors(allow_list) for r in preferred._cors_resources())
-    Asset.objects.filter(pk=asset.pk).update(is_viewer_compatible=compatible)
-    return compatible
+def format_compatible(fmt, resources):
+    # The transaction may contain file changes invisible to cached permissions.
+    if not fmt.root_resource_id:
+        return False
+    allow_list = get_cached_cors_allow_list()
+    return all(r.check_cors(allow_list) for r in resources)
 
 
 class History:
@@ -141,6 +137,10 @@ class History:
         self.asset, current, resources = load_state(self.format_id, self.data["asset_id"])
         if snapshot(current, resources) != self.data["before"]:
             raise ExternalResourceLocalizeException("Format or resources changed during localization")
+        # Only the preferred format should change this asset-wide flag. Other
+        # formats in the same batch may be undone in a different order.
+        preferred = self.asset.preferred_viewer_format
+        self.calculated_before = format_compatible(current, resources) if preferred == current else None
 
     def prepare(self, fmt, resources, uploaded):
         after = snapshot(fmt, resources)
@@ -150,11 +150,16 @@ class History:
             new["file"] for old, new in zip(self.data["before"]["resources"], after["resources"], strict=True)
             if new["file"] and not old["file"] and new["file"] not in uploaded
         }
+        compatible = self.asset.is_viewer_compatible
+        if self.calculated_before is not None:
+            compatible = format_compatible(fmt, resources)
+            Asset.objects.filter(pk=self.asset.pk).update(is_viewer_compatible=compatible)
         self.save(
             "prepared", after=after, uploaded_files=uploaded,
             linked_files=sorted(linked),
             compatible_before=self.asset.is_viewer_compatible,
-            compatible_after=update_compatibility(self.asset),
+            calculated_before=self.calculated_before,
+            compatible_after=compatible,
         )
 
     def run(self):
@@ -183,6 +188,22 @@ class History:
         self.save("succeeded" if self.data["status"] == "prepared" else "skipped")
         return len(localized)
 
+    def restore_compatibility(self, asset):
+        if asset.is_viewer_compatible != self.data["compatible_after"]:
+            return  # A subsequent edit changed the flag.
+        if "calculated_before" in self.data and self.data["calculated_before"] is None:
+            return  # This format did not own the flag.
+        preferred = asset.preferred_viewer_format
+        if not preferred or preferred.pk != self.format_id:
+            return  # Another format is now preferred.
+        calculated = format_compatible(preferred, preferred._cors_resources())
+        # The saved gallery flag can legitimately differ from the stricter
+        # localization check. Restore it if the original resources still have
+        # the same permissions. Older histories only support recalculation.
+        if calculated == self.data.get("calculated_before"):
+            calculated = self.data["compatible_before"]
+        Asset.objects.filter(pk=asset.pk).update(is_viewer_compatible=calculated)
+
     def undo(self, dry_run):
         status = self.data["status"]
         if status not in ("succeeded", "prepared", "undoing"):
@@ -210,7 +231,7 @@ class History:
                         file=old["file"], external_url=old["external_url"], uploaded_file_path=old["uploaded_file_path"],
                     )
             Format.objects.filter(pk=fmt.pk).update(zip_archive_url=before["zip_archive_url"])
-            update_compatibility(asset)
+            self.restore_compatibility(asset)
         clear_cors_cache(fmt, resources)
         self.save("undone", undone_at=timestamp())
         return True

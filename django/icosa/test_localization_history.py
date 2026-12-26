@@ -211,6 +211,57 @@ class LocalizationHistoryTests(TestCase):
         self.assertEqual(other.external_url, "https://example.org/model.blocks")
         self.assertEqual(History(self.batch(), fmt.pk).data["status"], "undone")
 
+    def test_undo_restores_visible_import_even_when_strict_check_disagrees(self):
+        self.root.file = "poly/A/model_(GLTFupdated).gltf"
+        self.root.save()
+        self.storage.save("poly/A/model.bin", ContentFile(b"existing"))
+        self.asset.save(bypass_moderation_logging=True)
+        original = self.state()
+        self.assertTrue(self.asset.is_viewer_compatible)
+        self.localize("--foreground")
+        self.assertFalse(self.record().data["calculated_before"])
+        self.undo()
+        self.assertEqual(self.state(), original)
+
+    def test_undo_preserves_a_later_compatibility_edit(self):
+        Asset.objects.filter(pk=self.asset.pk).update(is_viewer_compatible=True)
+        self.localize("--foreground")
+        Asset.objects.filter(pk=self.asset.pk).update(is_viewer_compatible=False)
+        self.undo()
+        self.asset.refresh_from_db()
+        self.assertFalse(self.asset.is_viewer_compatible)
+
+    def test_undo_respects_a_new_preferred_format(self):
+        self.localize("--foreground")
+        self.fmt.is_preferred_for_gallery_viewer = False
+        self.fmt.save(update_fields=["is_preferred_for_gallery_viewer"])
+        other = Resource.objects.create(asset=self.asset, file="poly/A/new.glb")
+        Format.objects.create(
+            asset=self.asset, format_type="GLB", root_resource=other, is_preferred_for_gallery_viewer=True,
+        )
+        self.undo()
+        self.asset.refresh_from_db()
+        self.assertTrue(self.asset.is_viewer_compatible)
+
+    def test_nonpreferred_format_cannot_override_another_formats_undo(self):
+        Asset.objects.filter(pk=self.asset.pk).update(is_viewer_compatible=True)
+        other = Resource.objects.create(asset=self.asset, external_url="https://example.org/model.blocks")
+        fmt = Format.objects.create(asset=self.asset, format_type="BLOCKS", root_resource=other)
+        original = self.state()
+        self.localize("--foreground")
+        self.assertIsNone(History(self.batch(), fmt.pk).data["calculated_before"])
+        self.undo()
+        self.assertEqual(self.state(), original)
+
+    def test_older_history_without_calculated_flag_still_undoes(self):
+        original = self.state()
+        self.localize("--foreground")
+        record = self.record()
+        del record.data["calculated_before"]
+        record.save("succeeded")
+        self.undo()
+        self.assertEqual(self.state(), original)
+
     def test_undo_recalculates_compatibility_without_clobbering_unrelated_edits(self):
         self.localize("--foreground")
         Asset.objects.filter(pk=self.asset.pk).update(name="Edited")
