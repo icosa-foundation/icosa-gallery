@@ -156,6 +156,7 @@ django/django_project/maintenance_mode_state.txt
 django/huey.db
 django/huey.db-wal
 django/huey.db-shm
+django/localization_history/
 
 # userland overrides
 django/icosa_custom_overrides/

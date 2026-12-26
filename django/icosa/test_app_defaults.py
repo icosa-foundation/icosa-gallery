@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from icosa.management.app_defaults import app_default_formats
 from icosa.model_mixins import MOD_REPORTED
 from icosa.models import Asset, Format, Resource
@@ -15,6 +15,10 @@ COMMAND = "icosa.management.commands.localize_external_formats"
 
 
 class AppDefaultsTests(TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(override_settings(LOCALIZATION_HISTORY_DIR=directory))
+
     def make_format(self, name, kind="GLTF2", local=False, **kwargs):
         fields = dict(visibility="PUBLIC", license="CREATIVE_COMMONS_0", triangle_count=100, curated=True)
         fields.update(kwargs)
@@ -99,7 +103,9 @@ class AppDefaultsTests(TestCase):
         call_command(
             "localize_external_formats", "--app-defaults", "both", "--screens", "2", "--limit", "1", stdout=output
         )
-        queue.assert_called_once_with(first.pk)
+        queue.assert_called_once()
+        self.assertEqual(queue.call_args.args[0], first.pk)
+        self.assertIn(queue.call_args.args[1], output.getvalue())
 
     def test_foreground_links_existing_buffer_and_rerun_skips_it(self):
         model = self.make_format("model", local=True)

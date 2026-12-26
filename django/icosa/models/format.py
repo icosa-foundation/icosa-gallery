@@ -211,7 +211,7 @@ class Format(models.Model):
             resource_data = {}
         return resource_data
 
-    def localize_external_resources(self, **download_kwargs) -> List[Resource]:
+    def localize_external_resources(self, *, history=None, **download_kwargs) -> List[Resource]:
         """Download every resource of this format that is only stored
         externally (e.g. on archive.org), upload it to the configured Django
         storage and update the resource so it is no longer external.
@@ -234,6 +234,8 @@ class Format(models.Model):
         resources = list(self.resource_set.all())
         if root is not None:
             resources.append(root)
+        if history is not None:
+            history.start(self, resources)
         external = [r for r in resources if r.external_url and not r.file]
         if not external and not self.zip_archive_url:
             # Nothing left to do, but a previous attempt may have committed
@@ -344,6 +346,8 @@ class Format(models.Model):
             # before the downloads, and other fields may have been edited
             # since.
             with transaction.atomic():
+                if history is not None:
+                    history.check_before_write()
                 for r in external:
                     r.external_url = None
                     r.save(update_fields=["file", "uploaded_file_path", "external_url"])
@@ -363,6 +367,9 @@ class Format(models.Model):
                         r.save(update_fields=["uploaded_file_path"])
                     self.zip_archive_url = None
                     self.save(update_fields=["zip_archive_url"])
+                if history is not None:
+                    # Persist the recovery record before allowing the DB commit.
+                    history.prepare(self, resources, [name for _, name in uploaded_files])
         except BaseException:
             # BaseException so an interrupted run (Ctrl+C) also cleans up.
             for r in external:

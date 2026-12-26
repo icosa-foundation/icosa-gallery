@@ -42,6 +42,7 @@ from .common import (
     VALID_THUMBNAIL_EXTENSIONS,
 )
 from .helpers import (
+    get_cached_cors_allow_list,
     preview_image_upload_path,
     thumbnail_upload_path,
 )
@@ -289,7 +290,7 @@ class Asset(ModerationMixin):
         description = self.description if self.description is not None else ""
         self.search_text = f"{self.name} {description} {tag_str} {self.owner.displayname}"
 
-    def calc_is_viewer_compatible(self):
+    def calc_is_viewer_compatible(self, *, use_cache=True):
         if not self.pk:
             return False
         preferred_format = self.preferred_viewer_format
@@ -301,6 +302,11 @@ class Asset(ModerationMixin):
         # a source the site admin has allowed in django constance settings.
         if preferred_format.root_resource is None:
             return False
+        if not use_cache:
+            # During localization and undo the resource changes are uncommitted.
+            # Neither read stale permissions nor cache uncommitted values.
+            allow_list = get_cached_cors_allow_list()
+            return all(r.check_cors(allow_list) for r in preferred_format._cors_resources())
         return preferred_format.is_cors_allowed
 
     def denorm_format_types(self):

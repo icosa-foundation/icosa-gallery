@@ -55,6 +55,18 @@ Each run queries the current gallery database using the public API filters and `
 
 `--screens` defaults to one per list. Selection stops at 99 results per Open Brush list and 90 per Open Blocks list. The command takes each screen before skipping local files, so repeating a run keeps the same scope as long as the lists are unchanged. It targets Open Brush's selected model or sketch download and Open Blocks' native editable file. It skips formats where only the ZIP is external. `--limit` caps the total after deduplicating formats across lists.
 
+### Undoing localization
+
+Each nonempty localization run prints a batch ID. Keep the JSON history in `django/localization_history/` private and backed up. If you set `DJANGO_LOCALIZATION_HISTORY_DIR`, use the same persistent directory for Django and Huey. Dry runs create no history.
+
+Preview an undo, then remove `--dry-run` to apply it.
+
+```sh
+docker compose exec django python manage.py undo_external_localization --batch-id BATCH_ID --dry-run
+```
+
+Undo closes the batch to queued jobs and retries, restores unchanged records, reports conflicts, and leaves stored files intact. Both commands refresh affected CORS permissions automatically.
+
 ## API
 
 ![api.png](docs/images/api.jpg)

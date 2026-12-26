@@ -141,14 +141,12 @@ class Resource(models.Model):
             return is_allowed
 
         # We got nothing back from the cache; let's compute the value.
-        is_allowed = False
-        remote_host = self.remote_host
-        if remote_host is None:
-            is_allowed = True
-        elif remote_host is not None and self.file:
-            is_allowed = True
-        elif cors_allow_list:
-            allowed_sources = tuple([x.strip() for x in cors_allow_list.split(",")])
-            is_allowed = remote_host in allowed_sources
+        is_allowed = self.check_cors(cors_allow_list)
         cache.set(cache_key, is_allowed, None)  # No expiry
         return is_allowed
+
+    def check_cors(self, cors_allow_list):
+        host = self.remote_host
+        if host is None or self.file:
+            return True
+        return bool(cors_allow_list) and host in (source.strip() for source in cors_allow_list.split(","))

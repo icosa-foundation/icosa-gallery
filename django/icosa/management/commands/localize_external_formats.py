@@ -3,6 +3,7 @@ from itertools import islice
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
+from icosa.localization import History, new_batch
 from icosa.management.app_defaults import app_default_formats
 from icosa.models import Asset, Format
 from icosa.models.resource import external_only_q
@@ -155,20 +156,38 @@ class Command(BaseCommand):
         if options["limit"] is not None and options["limit"] < 0:
             raise CommandError("--limit cannot be negative.")
         count = 0
+        failed = 0
+        batch = None
         for format_id, asset_url, format_type in self.selected_formats(options):
             count += 1
             label = f"format {format_id} ({format_type}) of asset {asset_url}"
             if options["dry_run"]:
                 self.stdout.write(f"Would localize {label}")
-            elif options["foreground"]:
+                continue
+            if batch is None:
+                batch = new_batch()
+                self.stdout.write(f"Batch ID: {batch.name} (history: {batch})")
+            if (batch / "closed.json").exists():
+                raise CommandError("Batch was closed for undo.")
+            history = History(batch, format_id)
+            history.save("pending", asset_url=asset_url, format_type=format_type)
+            if options["foreground"]:
                 try:
-                    n = localize_format(format_id)
-                    self.stdout.write(f"Localized {n} resources for {label}")
+                    n = localize_format(format_id, batch.name)
                 except Exception as e:
                     self.stderr.write(f"Failed {label}: {e}")
+                    failed += 1
+                    continue
+                self.stdout.write(f"Localized {n} resources for {label}")
             else:
-                queue_localize_format(format_id)
+                try:
+                    queue_localize_format(format_id, batch.name)
+                except Exception as e:
+                    history.save("failed", error=str(e))
+                    raise
                 self.stdout.write(f"Queued {label}")
 
         verb = "Would queue" if options["dry_run"] else "Processed" if options["foreground"] else "Queued"
+        if failed:
+            raise CommandError(f"{failed} of {count} formats failed. Check batch {batch.name}.")
         self.stdout.write(self.style.SUCCESS(f"{verb} {count} formats."))

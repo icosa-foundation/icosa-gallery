@@ -19,11 +19,11 @@ from huey.contrib.djhuey import (
 from huey.exceptions import CancelExecution
 from icosa.api.schema import AssetMetaData
 from icosa.helpers.upload import upload_api_asset
+from icosa.localization import History, batch_path, new_batch, writer_lock
 from icosa.models import (
     ASSET_STATE_FAILED,
     Asset,
     BulkSaveLog,
-    Format,
     ModerationNotification,
     User,
 )
@@ -140,17 +140,11 @@ def try_send_moderation_notifications():
     ModerationNotification.try_send()
 
 
-def localize_format(format_id: int) -> int:
-    """Pull a format's externally-hosted files into our storage, then
-    recalculate its asset's is_viewer_compatible, which is the point of doing
-    this. Returns the number of resources localized."""
-    format = Format.objects.select_related("asset", "root_resource").get(pk=format_id)
-    localized = format.localize_external_resources()
-    asset = format.asset
-    # Only update this one field; a full save() recomputes rank, search text
-    # and other denorms that this task has no business touching.
-    Asset.objects.filter(pk=asset.pk).update(is_viewer_compatible=asset.calc_is_viewer_compatible())
-    return len(localized)
+def localize_format(format_id: int, batch_id=None) -> int:
+    """Keep jobs queued before batch tracking was deployed recoverable too."""
+    batch = batch_path(batch_id) if batch_id else new_batch()
+    with writer_lock(batch):
+        return History(batch, format_id).run()
 
 
 # One task per format so a failure only affects that format, and so retries
@@ -160,9 +154,9 @@ def localize_format(format_id: int) -> int:
 # whole format. Negative priority so user uploads (default priority 0) waiting
 # in the queue are always picked first.
 @db_task(retries=3, retry_delay=600, priority=-10)
-def queue_localize_format(format_id: int) -> int:
+def queue_localize_format(format_id: int, batch_id=None):
     try:
-        return localize_format(format_id)
+        localize_format(format_id, batch_id)
     except Exception as e:
         if is_permanent_localize_error(e):
             logger.error(f"[localize] Format {format_id} failed and will not be retried: {e}")
