@@ -83,6 +83,12 @@ def url_relative_path(url: str, base_url: Optional[str]) -> Optional[str]:
     return rel
 
 
+def unsafe_download_path(path: str) -> bool:
+    # Resource.url appends the stored path verbatim. After decoding, these
+    # characters can start a fragment, query or second round of URL decoding.
+    return any(char in path for char in "#?%")
+
+
 def resource_destinations(resources, base_url):
     """Repeated URLs share one file. Distinct URLs must have distinct paths."""
     paths = {r.external_url: url_relative_path(r.external_url, base_url) for r in resources}
@@ -270,6 +276,10 @@ class Format(models.Model):
             if rel is None:
                 raise ExternalResourceLocalizeException(
                     f"{url} is not under the root resource's directory {base_url}"
+                )
+            if unsafe_download_path(rel):
+                raise ExternalResourceLocalizeException(
+                    f"Decoded path contains a reserved download URL character (#, ? or %): {rel}"
                 )
             if rel in collisions:
                 raise ExternalResourceLocalizeException(

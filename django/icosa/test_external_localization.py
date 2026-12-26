@@ -141,6 +141,49 @@ class ExternalLocalizationTests(SimpleTestCase):
                 self.assertEqual(resource.external_url, url)
                 self.assertFalse(resource.file)
 
+    def test_reserved_characters_in_stored_paths_block_the_entire_format(self):
+        for root, dependency in (
+            ("model%231.gltf", "model.bin"),
+            ("model.gltf", "texture%3F2.png"),
+            ("model.gltf", "folder%3f2/texture.png"),
+            ("model.gltf", "texture%2520name.png"),
+        ):
+            with (
+                self.subTest(root=root, dependency=dependency),
+                patch("icosa.models.format.download_to_tempfile") as download,
+            ):
+                fmt, resources = self.make_format(f"https://example.com/{root}", f"https://example.com/{dependency}")
+                with self.assertRaisesRegex(ExternalResourceLocalizeException, "reserved download URL") as exc:
+                    Format.localize_external_resources(fmt)
+                self.assertTrue(is_permanent_localize_error(exc.exception))
+                download.assert_not_called()
+                for resource in resources:
+                    resource.save.assert_not_called()
+                self.assert_storage_empty()
+
+    def test_encoded_characters_outside_stored_path_do_not_block_localization(self):
+        fmt, (root, texture) = self.make_format(
+            "https://example.com/asset%231/model.gltf?key=%25",
+            "https://example.com/asset%231/base%20color.png#part%3F2",
+        )
+        Format.localize_external_resources(fmt)
+        self.assertEqual(root.uploaded_file_path, "model.gltf")
+        self.assertEqual(texture.uploaded_file_path, "base color.png")
+
+    def test_report_and_relink_refuse_unsafe_path_before_storage_lookup(self):
+        fmt, root, resource = self.make_local_root_format()
+        resource.external_url = "https://example.com/asset/x/texture%231.png"
+        fmt.external_resources = [resource]
+        output = StringIO()
+        with patch.object(self.storage, "size") as lookup, patch.object(QuerySet, "iterator", return_value=iter([fmt])):
+            call_command("report_unlinked_resources", stdout=output)
+            with self.assertRaisesRegex(ExternalResourceLocalizeException, "reserved download URL"):
+                Format.localize_external_resources(fmt)
+            lookup.assert_not_called()
+        self.assertIn("1 with unsafe download URLs", output.getvalue())
+        self.assertIn("1 formats would be refused", output.getvalue())
+        self.assertFalse(resource.file)
+
     def test_distinct_urls_cannot_overwrite_the_same_destination(self):
         for other in ("texture.png?v=2", "%74exture.png", "texture.png#other"):
             with self.subTest(other=other), patch("icosa.models.format.download_to_tempfile") as download:

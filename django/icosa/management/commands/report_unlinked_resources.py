@@ -4,12 +4,13 @@ import posixpath
 from django.core.management.base import BaseCommand
 from django.db.models import Prefetch, Q
 from icosa.models import Format, Resource
-from icosa.models.format import resource_destinations, storage_file_exists
+from icosa.models.format import resource_destinations, storage_file_exists, unsafe_download_path
 from icosa.models.resource import external_only_q
 
 PRESENT = "present"
 MISSING = "missing"
 UNPLACEABLE = "outside root directory"
+UNSAFE_URL = "unsafe download URL"
 COLLISION = "conflicting destination"
 
 
@@ -53,6 +54,8 @@ class Command(BaseCommand):
                 rel = paths[resource.external_url]
                 if rel is None:
                     status, path = UNPLACEABLE, ""
+                elif unsafe_download_path(rel):
+                    status, path = UNSAFE_URL, f"{root_dir}/{rel}"
                 elif rel in collisions:
                     status, path = COLLISION, f"{root_dir}/{rel}"
                 else:
@@ -76,12 +79,13 @@ class Command(BaseCommand):
 
         counts = {
             status: sum(1 for row in rows if row[4] == status)
-            for status in (PRESENT, MISSING, UNPLACEABLE, COLLISION)
+            for status in (PRESENT, MISSING, UNPLACEABLE, UNSAFE_URL, COLLISION)
         }
         self.stdout.write(
             self.style.SUCCESS(
                 f"{format_count} formats, {len(rows)} external resources: {counts[PRESENT]} present, "
                 f"{counts[MISSING]} missing, {counts[UNPLACEABLE]} outside the root directory, "
+                f"{counts[UNSAFE_URL]} with unsafe download URLs, "
                 f"{counts[COLLISION]} with conflicting destinations. "
                 f"{blocked_formats} formats would be refused by localize_external_formats."
             )
