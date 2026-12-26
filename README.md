@@ -35,6 +35,26 @@ We currently support PostgreSQL as the database backend but this is not a hard d
 For local development, run `./run-local.sh` to start the app with SQLite and no Docker. See [the installation guide](docs/INSTALL.md) for details and deployment
 instructions.
 
+### Localizing public app lists
+
+Preview the external files needed for the first two screens of each public list in Open Brush and Open Blocks.
+
+```sh
+docker compose exec django python manage.py localize_external_formats --app-defaults both --screens 2 --dry-run
+```
+
+Use `open-brush` or `open-blocks` in place of `both` to target one app. Remove `--dry-run` to queue Huey tasks, or replace it with `--foreground --limit 1` to migrate one format immediately.
+
+Each run queries the current gallery database using the public API filters and `license=REMIXABLE`. The command covers both mobile and desktop defaults. Liked and personal lists are excluded.
+
+| List | Formats | Triangle limits | Ordering | Items per screen |
+| --- | --- | --- | --- | --- |
+| Open Brush models | GLTF2, OBJ or VOX, excluding TILT assets | 1–80,000 | Featured uses curated BEST, All uses DISPLAY_NAME | 6 |
+| Open Brush featured sketches | TILT | Up to 600,000 mobile or 2,147,483,647 desktop | Curated BEST | 6 then 9 |
+| Open Blocks models | BLOCKS | 1–5,000 mobile or 1–9,000 desktop | Featured uses curated BEST, All uses NEWEST | 9 |
+
+`--screens` defaults to one per list. Selection stops at 99 results per Open Brush list and 90 per Open Blocks list. The command takes each screen before skipping local files, so repeating a run keeps the same scope as long as the lists are unchanged. It targets Open Brush's selected model or sketch download and Open Blocks' native editable file. It skips formats where only the ZIP is external. `--limit` caps the total after deduplicating formats across lists.
+
 ## API
 
 ![api.png](docs/images/api.jpg)

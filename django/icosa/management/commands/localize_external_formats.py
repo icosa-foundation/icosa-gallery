@@ -1,7 +1,9 @@
 import json
+from itertools import islice
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
+from icosa.management.app_defaults import app_default_formats
 from icosa.models import Asset, Format
 from icosa.models.resource import external_only_q
 from icosa.tasks import localize_format, queue_localize_format
@@ -10,15 +12,32 @@ from icosa.tasks import localize_format, queue_localize_format
 class Command(BaseCommand):
     help = """Queue Huey tasks that copy externally-hosted format files (e.g.
     on archive.org) into our own storage so they no longer depend on external
-    URLs. Formats that still have external resources or archives are queued.
+    URLs. Manual selection includes external ZIP archives. App defaults
+    only target formats with external files used by public app lists.
 
-    Example:
+    Examples:
+        manage.py localize_external_formats --app-defaults both --screens 2 --dry-run
+
         manage.py localize_external_formats \\
             --filter '{"owner__url": "poly", "visibility": "PUBLIC"}' \\
             --format-type GLTF2 --format-type OBJ --dry-run
     """
 
     def add_arguments(self, parser):
+        apps = parser.add_argument_group("public app lists (alternative to manual asset and format selection)")
+        apps.add_argument(
+            "--app-defaults",
+            choices=["open-brush", "open-blocks", "both"],
+            help="Use public Featured and All models and Open Brush featured sketches on mobile and desktop. "
+            "Excludes Liked and personal lists.",
+        )
+        apps.add_argument(
+            "--screens",
+            type=int,
+            help="First N screens per public list (default 1). Open Brush shows 6 models per screen, "
+            "6 sketches then 9. Open Blocks shows 9 models. Stops at each app's fetch limit.",
+        )
+
         assets = parser.add_argument_group("asset selection (combined with AND)")
         assets.add_argument(
             "--filter",
@@ -99,7 +118,21 @@ class Command(BaseCommand):
             )
         return q
 
-    def handle(self, *args, **options):
+    def selected_formats(self, options):
+        if options["app_defaults"]:
+            manual = (
+                "filter", "exclude", "asset_ids", "asset_urls", "all_assets",
+                "format_types", "roles", "preferred_viewer", "preferred_download", "all_formats",
+            )
+            if any(options[key] for key in manual):
+                raise CommandError("--app-defaults replaces manual asset and format selection.")
+            screens = options["screens"] if options["screens"] is not None else 1
+            if screens < 1:
+                raise CommandError("--screens must be positive.")
+            return islice(app_default_formats(options["app_defaults"], screens), options["limit"])
+        if options["screens"] is not None:
+            raise CommandError("--screens requires --app-defaults.")
+
         assets = self.get_assets(options)
         formats = (
             Format.objects.filter(asset__in=assets)
@@ -116,8 +149,13 @@ class Command(BaseCommand):
         if options["limit"] is not None:
             formats = formats[: options["limit"]]
 
+        return formats.iterator()
+
+    def handle(self, *args, **options):
+        if options["limit"] is not None and options["limit"] < 0:
+            raise CommandError("--limit cannot be negative.")
         count = 0
-        for format_id, asset_url, format_type in formats.iterator():
+        for format_id, asset_url, format_type in self.selected_formats(options):
             count += 1
             label = f"format {format_id} ({format_type}) of asset {asset_url}"
             if options["dry_run"]:
