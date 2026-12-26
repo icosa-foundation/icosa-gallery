@@ -42,7 +42,6 @@ from .common import (
     VALID_THUMBNAIL_EXTENSIONS,
 )
 from .helpers import (
-    get_cached_cors_allow_list,
     preview_image_upload_path,
     thumbnail_upload_path,
 )
@@ -290,24 +289,17 @@ class Asset(ModerationMixin):
         description = self.description if self.description is not None else ""
         self.search_text = f"{self.name} {description} {tag_str} {self.owner.displayname}"
 
-    def calc_is_viewer_compatible(self, *, use_cache=True):
-        if not self.pk:
-            return False
-        preferred_format = self.preferred_viewer_format
-        if not preferred_format:
+    def calc_is_viewer_compatible(self):
+        if not self.pk or not self.preferred_viewer_format:
             return False
 
-        # The viewer only loads the preferred format, and needs every one of
-        # its files: each must either be managed by Django storage or come from
-        # a source the site admin has allowed in django constance settings.
-        if preferred_format.root_resource is None:
-            return False
-        if not use_cache:
-            # During localization and undo the resource changes are uncommitted.
-            # Neither read stale permissions nor cache uncommitted values.
-            allow_list = get_cached_cors_allow_list()
-            return all(r.check_cors(allow_list) for r in preferred_format._cors_resources())
-        return preferred_format.is_cors_allowed
+        # Existing gallery saves accept any accessible root. Imported models
+        # can load local sidecars even when their metadata still points abroad.
+        for fmt in self.format_set.all():
+            root = fmt.root_resource
+            if root is not None and (root.file or root.is_cors_allowed):
+                return True
+        return False
 
     def denorm_format_types(self):
         if not self.pk:

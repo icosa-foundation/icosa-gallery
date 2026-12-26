@@ -9,12 +9,12 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.management import call_command
 from django.db.models import QuerySet
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from huey.exceptions import CancelExecution
 import requests
 from storages.backends.s3 import S3Storage
 
-from icosa.models import Asset, Format, Resource
+from icosa.models import Asset, AssetOwner, Format, Resource
 from icosa.models.format import (
     ExternalResourceLocalizeException,
     format_cors_cache_key,
@@ -447,25 +447,42 @@ class ExternalLocalizationTests(SimpleTestCase):
         self.assert_storage_empty()
         self.assertTrue(all(not resource.file and resource.external_url for resource in resources))
 
-class ViewerCompatibilityTests(SimpleTestCase):
-    def make_asset(self, preferred_format):
-        asset = Mock(pk=1, preferred_viewer_format=preferred_format)
-        return asset
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}})
+class ViewerCompatibilityTests(TestCase):
+    def setUp(self):
+        owner = AssetOwner.objects.create(url="poly", displayname="Poly")
+        self.asset = Asset.objects.create(owner=owner, name="Imported", url="imported", is_viewer_compatible=True)
+        self.root = Resource.objects.create(asset=self.asset, file="poly/A/model_(GLTFupdated).gltf")
+        self.fmt = Format.objects.create(
+            asset=self.asset, format_type="GLTF2", root_resource=self.root, is_preferred_for_gallery_viewer=True,
+        )
 
-    def test_requires_every_resource_of_the_preferred_format(self):
-        for is_cors_allowed in (True, False):
-            with self.subTest(is_cors_allowed=is_cors_allowed):
-                preferred = Mock(is_cors_allowed=is_cors_allowed)
-                self.assertIs(Asset.calc_is_viewer_compatible(self.make_asset(preferred)), is_cors_allowed)
+    def test_ordinary_saves_keep_local_root_with_external_dependency_visible(self):
+        Resource.objects.create(asset=self.asset, format=self.fmt, external_url="https://example.org/model.bin")
+        for field, value in (("downloads", 1), ("likes", 1), ("name", "Edited")):
+            with self.subTest(field=field):
+                setattr(self.asset, field, value)
+                self.asset.save(bypass_moderation_logging=field != "name")
+                self.asset.refresh_from_db()
+                self.assertTrue(self.asset.is_viewer_compatible)
 
-    def test_ignores_other_formats(self):
-        asset = self.make_asset(Mock(is_cors_allowed=False))
-        asset.format_set.all.return_value = [Mock(root_resource=Mock(file="poly/model.obj", is_cors_allowed=True))]
-        self.assertFalse(Asset.calc_is_viewer_compatible(asset))
+    def test_accessible_alternate_root_counts_when_a_preferred_format_exists(self):
+        self.fmt.root_resource = None
+        self.fmt.save()
+        Format.objects.create(asset=self.asset, format_type="OBJ", root_resource=self.root)
+        self.assertTrue(self.asset.calc_is_viewer_compatible())
+        self.fmt.is_preferred_for_gallery_viewer = False
+        self.fmt.save()
+        self.assertFalse(self.asset.calc_is_viewer_compatible())
 
-    def test_no_preferred_format_or_root(self):
-        self.assertFalse(Asset.calc_is_viewer_compatible(self.make_asset(None)))
-        self.assertFalse(Asset.calc_is_viewer_compatible(self.make_asset(Mock(root_resource=None))))
+    def test_external_root_still_requires_cors_permission(self):
+        self.root.file = ""
+        self.root.external_url = "https://example.org/model.gltf"
+        self.root.save()
+        with patch("icosa.models.resource.get_cached_cors_allow_list", return_value=""):
+            self.assertFalse(self.asset.calc_is_viewer_compatible())
+        with patch("icosa.models.resource.get_cached_cors_allow_list", return_value="example.org"):
+            self.assertTrue(self.asset.calc_is_viewer_compatible())
 
 
 class DownloadRetryTests(SimpleTestCase):

@@ -16,6 +16,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from icosa.models import Asset, Format, Resource
+from icosa.models.helpers import get_cached_cors_allow_list
 from icosa.models.format import ExternalResourceLocalizeException, clear_cors_cache
 
 
@@ -103,7 +104,13 @@ def load_state(format_id, asset_id, *, lock=True):
 
 
 def update_compatibility(asset):
-    compatible = asset.calc_is_viewer_compatible(use_cache=False)
+    # Only localization needs to check the entire preferred format against
+    # uncommitted file changes. Keep the ordinary gallery save path unchanged.
+    preferred = asset.preferred_viewer_format
+    compatible = False
+    if preferred and preferred.root_resource:
+        allow_list = get_cached_cors_allow_list()
+        compatible = all(r.check_cors(allow_list) for r in preferred._cors_resources())
     Asset.objects.filter(pk=asset.pk).update(is_viewer_compatible=compatible)
     return compatible
 
