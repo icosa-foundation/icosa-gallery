@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import requests
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
@@ -11,6 +12,7 @@ from django.test import TestCase, override_settings
 
 from icosa.localization import History, new_batch, writer_lock
 from icosa.models import Asset, AssetOwner, Format, Resource
+from icosa.models.helpers import download_to_tempfile
 from icosa.tasks import queue_localize_format
 
 
@@ -146,6 +148,22 @@ class LocalizationHistoryTests(TestCase):
         self.assertIn("download failed", self.record().data["error"])
         self.undo()
         self.assertEqual(self.state(), original)
+
+    def test_error_page_in_any_resource_preserves_entire_format(self):
+        self.download.side_effect = download_to_tempfile
+        original = self.state()
+
+        def respond(url, **kwargs):
+            response = requests.Response()
+            response.status_code = 200
+            response.raw = BytesIO(b"<html>Unavailable</html>" if url.endswith(".gltf") else b"buffer")
+            return response
+
+        with patch("icosa.models.helpers.requests.get", side_effect=respond), self.assertRaises(CommandError):
+            self.localize("--foreground")
+        self.assertEqual(self.state(), original)
+        self.assertEqual(self.record().data["status"], "failed")
+        self.assertFalse(any(p.is_file() for p in Path(self.storage.location).rglob("*")))
 
     def test_failed_history_write_rolls_back_db_and_uploads(self):
         from icosa.localization import write_json

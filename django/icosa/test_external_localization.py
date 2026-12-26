@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import urljoin
+from zipfile import ZipFile
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
@@ -483,6 +484,54 @@ class ViewerCompatibilityTests(TestCase):
             self.assertFalse(self.asset.calc_is_viewer_compatible())
         with patch("icosa.models.resource.get_cached_cors_allow_list", return_value="example.org"):
             self.assertTrue(self.asset.calc_is_viewer_compatible())
+
+
+class DownloadValidationTests(SimpleTestCase):
+    def download(self, filename, body, content_type="application/octet-stream", status=200):
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Content-Type"] = content_type
+        response.raw = BytesIO(body)
+        with patch("icosa.models.helpers.requests.get", return_value=response) as get:
+            try:
+                with download_to_tempfile(f"https://example.org/{filename}?token=1") as tmp:
+                    return tmp.read()
+            finally:
+                get.assert_called_once()
+
+    def test_bad_responses_are_refused_without_retrying(self):
+        for args in (
+            ("model.blocks", b""),
+            ("model.bin", b"unavailable", "text/html; charset=utf-8"),
+            ("model.blocks", b"\xef\xbb\xbf  <!-- archive -->\n<HTML>Missing</HTML>"),
+            ("model.bin", b'<?xml version="1.0"?><Error>Denied</Error>'),
+            ("model.bin", b'{"error":"unavailable"}'),
+            ("model.bin", b"partial", "application/octet-stream", 206),
+            ("model.gltf", b'{"asset":{"version":"2.0"}'),
+            ("model.gltf", b'{"message":"unavailable"}'),
+            ("model.glb", b"glTF" + bytes(20)),
+            ("model.tilt", b"not an archive"),
+            ("model.vox", b"wrong header"),
+        ):
+            with self.subTest(args=args), self.assertRaises(ExternalResourceLocalizeException) as exc:
+                self.download(*args)
+            self.assertTrue(is_permanent_localize_error(exc.exception))
+
+    def test_valid_files_are_rewound_and_unchanged(self):
+        tilt = BytesIO()
+        tilt.write(b"tilT" + bytes(12))
+        with ZipFile(tilt, "w") as archive:
+            archive.writestr("metadata.json", b"{}")
+            archive.writestr("data.sketch", bytes(20))
+        for filename, body in (
+            ("model.gltf", b'{"asset":{"version":"2.0"}}'),
+            ("model.glb", b"glTF" + (2).to_bytes(4, "little") + (24).to_bytes(4, "little") + bytes(12)),
+            ("model.tilt", tilt.getvalue()),
+            ("model.vox", b"VOX " + bytes(20)),
+            ("model.bin", b"\x00\x01"),
+        ):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.download(filename, body), body)
 
 
 class DownloadRetryTests(SimpleTestCase):

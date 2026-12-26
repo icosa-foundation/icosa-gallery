@@ -15,6 +15,7 @@ import requests
 from .asset import Asset
 from .common import FILENAME_MAX_LENGTH, STORAGE_PREFIX
 from .helpers import (
+    ExternalResourceLocalizeException,
     download_to_tempfile,
     get_cached_cors_allow_list,
     get_cloud_media_root,
@@ -25,10 +26,6 @@ from .resource import Resource, resource_cors_cache_key
 ROLE_MAX_LENGTH = 255
 
 logger = logging.getLogger("django")
-
-
-class ExternalResourceLocalizeException(Exception):
-    pass
 
 
 def is_permanent_localize_error(e: Exception) -> bool:
