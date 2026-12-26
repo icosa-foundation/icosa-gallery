@@ -67,6 +67,10 @@ docker compose exec django python manage.py undo_external_localization --batch-i
 
 Undo closes the batch to queued jobs and retries, restores unchanged records, reports conflicts, and leaves stored files intact. Both commands refresh affected CORS permissions automatically.
 
+### Refreshing response caches
+
+To make updated URLs visible immediately after localization or undo, run `./clear-response-caches.sh` on the Compose host **after the batch finishes**. The script clears Django response keys in Redis first, then invalidates Varnish responses. It skips stopped or absent services. This step is optional. Featured lists can otherwise remain cached for up to two days.
+
 ## API
 
 ![api.png](docs/images/api.jpg)
