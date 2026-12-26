@@ -5,13 +5,18 @@ cd "$(dirname "$0")"
 
 services=$(docker compose ps --status running --services)
 
-# Clear the inner cache first so Varnish cannot refill from stale responses.
+# Clear permissions before responses so new responses use current CORS decisions.
 if grep -qx redis <<< "$services"; then
-    echo "Clearing Django response caches in Redis"
+    echo "Clearing gallery-wide CORS permissions and Django response caches in Redis"
     docker compose exec -T redis sh -ec '
         set -o pipefail
-        for pattern in ":1:view_cache_*" ":1:views.decorators.cache.cache_page.*"; do
-            redis-cli -e --scan --pattern "$pattern" |
+        for pattern in \
+            ":1:resource_is_cors_allowed-*" \
+            ":1:format_is_cors_allowed-*" \
+            ":1:view_cache_*" \
+            ":1:views.decorators.cache.cache_page.*"
+        do
+            redis-cli -e --scan --pattern "$pattern" --count 500 |
                 tr "\n" "\0" | xargs -0 -r -n 500 redis-cli -e UNLINK >/dev/null
         done
     '
