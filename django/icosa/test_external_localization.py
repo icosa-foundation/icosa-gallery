@@ -115,6 +115,29 @@ class ExternalLocalizationTests(SimpleTestCase):
         self.assert_storage_empty()
         self.assertTrue(all(not resource.file and resource.external_url for resource in resources))
 
+    def test_unsafe_decoded_paths_are_refused_before_storage_lookup(self):
+        for suffix in (
+            "%2e%2e/B/model.bin",
+            "nested%2F..%2Fmodel.bin",
+            "..%5CB/model.bin",
+            "%2Fmodel.bin",
+            "./model.bin",
+            "dir//model.bin",
+            "bad%00name",
+            "",
+        ):
+            with self.subTest(suffix=suffix), patch.object(self.storage, "size") as lookup:
+                format, root, resource = self.make_local_root_format()
+                url = f"https://example.com/asset/x/{suffix}"
+                resource.external_url = url
+
+                with self.assertRaisesRegex(ExternalResourceLocalizeException, "not under the root"):
+                    Format.localize_external_resources(format)
+
+                lookup.assert_not_called()
+                self.assertEqual(resource.external_url, url)
+                self.assertFalse(resource.file)
+
     def test_duplicate_urls_share_one_upload(self):
         format, (root, first, second) = self.make_format(
             "https://example.com/asset/model.gltf",

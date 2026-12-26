@@ -77,8 +77,12 @@ def url_relative_path(url: str, base_url: Optional[str]) -> Optional[str]:
     fragment, or None if `url` isn't under `base_url`."""
     if not base_url or not url.startswith(base_url):
         return None
-    rel = url[len(base_url):]
-    return unquote(rel.split("?", 1)[0].split("#", 1)[0])
+    rel = unquote(url[len(base_url):].split("?", 1)[0].split("#", 1)[0])
+    # Validate the path storage will see. Encoded separators and dot
+    # segments can otherwise point outside the local root directory.
+    if "\\" in rel or "\x00" in rel or any(part in ("", ".", "..") for part in rel.split("/")):
+        return None
+    return rel
 
 
 def storage_file_exists(storage, name: str) -> bool:
