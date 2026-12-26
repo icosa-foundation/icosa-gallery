@@ -215,7 +215,8 @@ class Format(models.Model):
 
         The directory layout relative to the root resource is preserved so
         that relative references between files (e.g. a gltf pointing at its
-        bin and textures) keep working. If the root itself is already stored
+        bin and textures) keep working. An external root with any local
+        dependencies is refused. If the root itself is already stored
         locally, nothing is downloaded: each resource is linked to the file
         of the same relative path alongside it, and the format is refused if
         any is missing.
@@ -247,6 +248,11 @@ class Format(models.Model):
         if root is not None and root.external_url:
             base_url = f"{root.external_url.rsplit('/', 1)[0]}/"
             if not root.file:
+                # A new root directory would leave existing local dependencies behind.
+                if any(r.file for r in resources):
+                    raise ExternalResourceLocalizeException(
+                        "Cannot relocate an external root with local dependencies without breaking relative paths"
+                    )
                 root_url = urlsplit(root.external_url)
                 source_urls = [urlsplit(r.external_url) for r in external]
                 source_dirs = [

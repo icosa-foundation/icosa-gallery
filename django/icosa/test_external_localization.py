@@ -193,6 +193,22 @@ class ExternalLocalizationTests(SimpleTestCase):
 
         self.assertEqual(texture.uploaded_file_path, "texture.png")
 
+    def test_external_root_with_any_local_dependency_is_refused_before_download(self):
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed), patch("icosa.models.format.download_to_tempfile") as download:
+                urls = ["https://example.com/model.gltf", None]
+                if mixed:
+                    urls.append("https://example.com/texture.png")
+                fmt, resources = self.make_format(*urls)
+                resources[1].file.name = "poly/A/model.bin"
+                with self.assertRaisesRegex(ExternalResourceLocalizeException, "local dependencies") as exc:
+                    Format.localize_external_resources(fmt)
+                self.assertTrue(is_permanent_localize_error(exc.exception))
+                download.assert_not_called()
+                for resource in resources:
+                    resource.save.assert_not_called()
+                self.assert_storage_empty()
+
     def make_local_root_format(self):
         format, (root, bin_resource) = self.make_format(
             "https://example.com/asset/x/model.gltf", "https://example.com/asset/x/model.bin"
