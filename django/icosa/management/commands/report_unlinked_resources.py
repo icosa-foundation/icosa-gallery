@@ -4,12 +4,13 @@ import posixpath
 from django.core.management.base import BaseCommand
 from django.db.models import Prefetch, Q
 from icosa.models import Format, Resource
-from icosa.models.format import storage_file_exists, url_relative_path
+from icosa.models.format import resource_destinations, storage_file_exists
 from icosa.models.resource import external_only_q
 
 PRESENT = "present"
 MISSING = "missing"
 UNPLACEABLE = "outside root directory"
+COLLISION = "conflicting destination"
 
 
 class Command(BaseCommand):
@@ -47,10 +48,13 @@ class Command(BaseCommand):
             root_dir = posixpath.dirname(root.file.name)
             base_url = f"{root.external_url.rsplit('/', 1)[0]}/" if root.external_url else None
             blocked = False
+            paths, collisions = resource_destinations(format.external_resources, base_url)
             for resource in format.external_resources:
-                rel = url_relative_path(resource.external_url, base_url)
+                rel = paths[resource.external_url]
                 if rel is None:
                     status, path = UNPLACEABLE, ""
+                elif rel in collisions:
+                    status, path = COLLISION, f"{root_dir}/{rel}"
                 else:
                     path = f"{root_dir}/{rel}"
                     status = PRESENT if storage_file_exists(storage, path) else MISSING
@@ -70,11 +74,15 @@ class Command(BaseCommand):
                 writer.writerow(["asset_url", "format_id", "format_type", "resource_id", "status", "path", "external_url"])
                 writer.writerows(rows)
 
-        counts = {status: sum(1 for row in rows if row[4] == status) for status in (PRESENT, MISSING, UNPLACEABLE)}
+        counts = {
+            status: sum(1 for row in rows if row[4] == status)
+            for status in (PRESENT, MISSING, UNPLACEABLE, COLLISION)
+        }
         self.stdout.write(
             self.style.SUCCESS(
                 f"{format_count} formats, {len(rows)} external resources: {counts[PRESENT]} present, "
-                f"{counts[MISSING]} missing, {counts[UNPLACEABLE]} outside the root directory. "
+                f"{counts[MISSING]} missing, {counts[UNPLACEABLE]} outside the root directory, "
+                f"{counts[COLLISION]} with conflicting destinations. "
                 f"{blocked_formats} formats would be refused by localize_external_formats."
             )
         )

@@ -1,5 +1,5 @@
 from contextlib import nullcontext
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -7,6 +7,8 @@ from urllib.parse import urljoin
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
+from django.core.management import call_command
+from django.db.models import QuerySet
 from django.test import SimpleTestCase
 from huey.exceptions import CancelExecution
 import requests
@@ -137,6 +139,35 @@ class ExternalLocalizationTests(SimpleTestCase):
                 lookup.assert_not_called()
                 self.assertEqual(resource.external_url, url)
                 self.assertFalse(resource.file)
+
+    def test_distinct_urls_cannot_overwrite_the_same_destination(self):
+        for other in ("texture.png?v=2", "%74exture.png", "texture.png#other"):
+            with self.subTest(other=other), patch("icosa.models.format.download_to_tempfile") as download:
+                format, resources = self.make_format(
+                    "https://example.com/asset/model.gltf",
+                    "https://example.com/asset/texture.png?v=1",
+                    f"https://example.com/asset/{other}",
+                )
+
+                with self.assertRaisesRegex(ExternalResourceLocalizeException, "same file: texture.png"):
+                    Format.localize_external_resources(format)
+
+                download.assert_not_called()
+                self.assertTrue(all(not r.file and r.external_url for r in resources))
+                self.assert_storage_empty()
+
+    def test_report_flags_conflicts_even_when_the_file_exists(self):
+        format, root, resource = self.make_local_root_format()
+        other = Resource(pk=3, external_url=f"{resource.external_url}?v=2")
+        format.external_resources = [resource, other]
+        self.storage.save("poly/A/model.bin", ContentFile(b"one version"))
+        output = StringIO()
+
+        with patch.object(QuerySet, "iterator", return_value=iter([format])):
+            call_command("report_unlinked_resources", stdout=output)
+
+        self.assertIn("2 with conflicting destinations", output.getvalue())
+        self.assertIn("1 formats would be refused", output.getvalue())
 
     def test_duplicate_urls_share_one_upload(self):
         format, (root, first, second) = self.make_format(

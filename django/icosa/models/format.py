@@ -1,5 +1,6 @@
 import logging
 import posixpath
+from collections import Counter
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import unquote, urlsplit
@@ -83,6 +84,13 @@ def url_relative_path(url: str, base_url: Optional[str]) -> Optional[str]:
     if "\\" in rel or "\x00" in rel or any(part in ("", ".", "..") for part in rel.split("/")):
         return None
     return rel
+
+
+def resource_destinations(resources, base_url):
+    """Repeated URLs share one file. Distinct URLs must have distinct paths."""
+    paths = {r.external_url: url_relative_path(r.external_url, base_url) for r in resources}
+    collisions = {path for path, count in Counter(paths.values()).items() if path and count > 1}
+    return paths, collisions
 
 
 def storage_file_exists(storage, name: str) -> bool:
@@ -238,14 +246,16 @@ class Format(models.Model):
 
         # Only files under the root's directory have a known place in the
         # layout; anything else (e.g. on another host) can't be placed safely.
-        relative_paths = {}
-        for r in external:
-            rel = url_relative_path(r.external_url, base_url)
+        relative_paths, collisions = resource_destinations(external, base_url)
+        for url, rel in relative_paths.items():
             if rel is None:
                 raise ExternalResourceLocalizeException(
-                    f"{r.external_url} is not under the root resource's directory {base_url}"
+                    f"{url} is not under the root resource's directory {base_url}"
                 )
-            relative_paths[r.external_url] = rel
+            if rel in collisions:
+                raise ExternalResourceLocalizeException(
+                    f"Multiple resource URLs map to the same file: {rel}"
+                )
 
         # Several resources may share a URL; each URL is fetched and stored once.
         tmp_files = {}
