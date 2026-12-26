@@ -93,6 +93,20 @@ def resource_destinations(resources, base_url):
     return paths, collisions
 
 
+def missing_archive_paths(root, resources):
+    """Recover ZIP paths for Poly files imported without upload metadata."""
+    if root is None:
+        return
+    directory = Path(root.file.name).parent
+    archive_dir = Path(root.uploaded_file_path or "").parent
+    for resource in resources:
+        if resource is root or resource.uploaded_file_path:
+            continue
+        path = Path(resource.file.name)
+        if path.is_relative_to(directory) and ".." not in path.parts:
+            yield resource, str(archive_dir / path.relative_to(directory))
+
+
 def storage_file_exists(storage, name: str) -> bool:
     # django-storages 1.14.4 skips the S3 lookup in exists() when overwrites
     # are enabled. size() checks object metadata even for zero-byte files.
@@ -261,6 +275,8 @@ class Format(models.Model):
         tmp_files = {}
         saved_names = {}
         uploaded_files = []
+        archive_dir = ""
+        original_paths = {}
         original_values = {
             r.pk: (r.file.name, r.uploaded_file_path, r.external_url) for r in external
         }
@@ -275,6 +291,7 @@ class Format(models.Model):
                 # they can differ from the external originals, so link to them
                 # rather than downloading.
                 root_dir = posixpath.dirname(root.file.name)
+                archive_dir = posixpath.dirname(root.uploaded_file_path or "")
                 for url, rel in relative_paths.items():
                     name = f"{root_dir}/{rel}"
                     if not storage_file_exists(storage, name):
@@ -320,7 +337,7 @@ class Format(models.Model):
                     saved_names[url] = saved_name
 
             for r in external:
-                r.uploaded_file_path = relative_paths[r.external_url]
+                r.uploaded_file_path = posixpath.join(archive_dir, relative_paths[r.external_url])
                 r.file.name = saved_names[r.external_url]
 
             # Only write the fields this changes: the instances were loaded
@@ -340,12 +357,18 @@ class Format(models.Model):
                 # local, downloads can be served from our own storage instead.
                 # A format with no resources keeps it: it's the only download.
                 if self.zip_archive_url and resources and all(r.file for r in resources):
+                    for r, path in missing_archive_paths(root, resources):
+                        original_paths[r] = r.uploaded_file_path
+                        r.uploaded_file_path = path
+                        r.save(update_fields=["uploaded_file_path"])
                     self.zip_archive_url = None
                     self.save(update_fields=["zip_archive_url"])
         except BaseException:
             # BaseException so an interrupted run (Ctrl+C) also cleans up.
             for r in external:
                 r.file.name, r.uploaded_file_path, r.external_url = original_values[r.pk]
+            for r, path in original_paths.items():
+                r.uploaded_file_path = path
             self.zip_archive_url = original_archive_url
             if root is not None:
                 root.external_url = original_root_url

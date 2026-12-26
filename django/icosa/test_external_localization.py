@@ -262,6 +262,40 @@ class ExternalLocalizationTests(SimpleTestCase):
     def test_format_cors_cache_key_ignores_resource_order(self):
         self.assertEqual(format_cors_cache_key(1, [3, 2], "x"), format_cors_cache_key(1, [2, 3], "x"))
 
+    def test_replacement_zip_preserves_nested_local_files_and_new_links(self):
+        format, (root, texture, buffer) = self.make_format(
+            "https://example.com/asset/model.gltf",
+            "https://example.com/asset/textures/base.png",
+            "https://example.com/asset/model.bin",
+        )
+        format.zip_archive_url = "https://example.com/asset/archive.zip"
+        root.file.name = "poly/A/model.gltf"
+        texture.file.name = "poly/A/textures/base.png"
+        self.storage.save("poly/A/model.bin", ContentFile(b"buffer"))
+
+        self.assertEqual(Format.localize_external_resources(format), [buffer])
+
+        self.assertIsNone(format.zip_archive_url)
+        texture.save.assert_called_once_with(update_fields=["uploaded_file_path"])
+        with patch.object(Resource, "is_cors_allowed", True):
+            files = Format.get_resource_data(format, [root, texture, buffer])["files_to_zip"]
+        self.assertEqual([folder for url, folder in files], ["", "textures", "."])
+
+    def test_failed_archive_save_restores_missing_local_paths_for_retry(self):
+        format, root, texture = self.make_local_root_format()
+        format.zip_archive_url = "https://example.com/asset/archive.zip"
+        root.uploaded_file_path = "models/model.gltf"
+        texture.file.name = "poly/A/textures/base.png"
+        format.save.side_effect = RuntimeError("Database save failed")
+
+        with self.assertRaisesRegex(RuntimeError, "Database save failed"):
+            Format.localize_external_resources(format)
+
+        self.assertIsNone(texture.uploaded_file_path)
+        format.save.side_effect = None
+        Format.localize_external_resources(format)
+        self.assertEqual(texture.uploaded_file_path, "models/textures/base.png")
+
     def test_local_resources_clear_external_archive(self):
         format = Format(
             pk=1,
