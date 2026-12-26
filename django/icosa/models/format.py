@@ -301,7 +301,7 @@ class Format(models.Model):
 
             # Only write the fields this changes: the instances were loaded
             # before the downloads, and other fields may have been edited
-            # since. Localizing is bookkeeping, so update_time is left alone.
+            # since.
             with transaction.atomic():
                 for r in external:
                     r.external_url = None
@@ -317,7 +317,7 @@ class Format(models.Model):
                 # A format with no resources keeps it: it's the only download.
                 if self.zip_archive_url and resources and all(r.file for r in resources):
                     self.zip_archive_url = None
-                    self.save(update_fields=["zip_archive_url"], update_timestamps=False)
+                    self.save(update_fields=["zip_archive_url"])
         except BaseException:
             # BaseException so an interrupted run (Ctrl+C) also cleans up.
             for r in external:

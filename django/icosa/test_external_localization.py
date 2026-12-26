@@ -195,14 +195,20 @@ class ExternalLocalizationTests(SimpleTestCase):
         self.assertEqual(format_cors_cache_key(1, [3, 2], "x"), format_cors_cache_key(1, [2, 3], "x"))
 
     def test_local_resources_clear_external_archive(self):
-        format, (root,) = self.make_format("https://example.com/asset/model.gltf")
-        root.file.name = "poly/model.gltf"
-        format.zip_archive_url = "https://example.com/asset/archive.zip"
+        format = Format(
+            pk=1,
+            root_resource=Resource(pk=1, file="poly/model.gltf"),
+            zip_archive_url="https://example.com/asset/archive.zip",
+        )
 
-        self.assertEqual(Format.localize_external_resources(format), [])
+        # Exercise Model.save() and mock only the database operations.
+        with patch.object(Format, "resource_set") as resources, patch.object(format, "save_base") as save_base:
+            resources.all.return_value = []
+            self.assertEqual(format.localize_external_resources(), [])
 
         self.assertIsNone(format.zip_archive_url)
-        format.save.assert_called_once_with(update_fields=["zip_archive_url"], update_timestamps=False)
+        save_base.assert_called_once()
+        self.assertEqual(save_base.call_args.kwargs["update_fields"], {"zip_archive_url"})
 
     def assert_storage_empty(self):
         self.assertEqual([path for path in Path(self.storage.location).rglob("*") if path.is_file()], [])
