@@ -81,6 +81,16 @@ def url_relative_path(url: str, base_url: Optional[str]) -> Optional[str]:
     return unquote(rel.split("?", 1)[0].split("#", 1)[0])
 
 
+def storage_file_exists(storage, name: str) -> bool:
+    # django-storages 1.14.4 skips the S3 lookup in exists() when overwrites
+    # are enabled. size() checks object metadata even for zero-byte files.
+    try:
+        storage.size(name)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def storage_dir_in_use(storage, path: str) -> bool:
     """Whether anything exists at directory `path`. On a filesystem an empty
     directory counts; object stores such as S3 have no directories, so there
@@ -253,7 +263,7 @@ class Format(models.Model):
                 root_dir = posixpath.dirname(root.file.name)
                 for url, rel in relative_paths.items():
                     name = f"{root_dir}/{rel}"
-                    if not storage.exists(name):
+                    if not storage_file_exists(storage, name):
                         raise ExternalResourceLocalizeException(
                             f"{name} does not exist alongside the local root file {root.file.name}"
                         )

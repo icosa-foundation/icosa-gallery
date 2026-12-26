@@ -4,7 +4,7 @@ import posixpath
 from django.core.management.base import BaseCommand
 from django.db.models import Prefetch, Q
 from icosa.models import Format, Resource
-from icosa.models.format import url_relative_path
+from icosa.models.format import storage_file_exists, url_relative_path
 from icosa.models.resource import external_only_q
 
 PRESENT = "present"
@@ -53,7 +53,7 @@ class Command(BaseCommand):
                     status, path = UNPLACEABLE, ""
                 else:
                     path = f"{root_dir}/{rel}"
-                    status = PRESENT if storage.exists(path) else MISSING
+                    status = PRESENT if storage_file_exists(storage, path) else MISSING
                 blocked = blocked or status != PRESENT
                 row = [format.asset.url, format.pk, format.format_type, resource.pk, status, path, resource.external_url]
                 rows.append(row)

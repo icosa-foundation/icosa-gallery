@@ -10,6 +10,7 @@ from django.core.files.storage import FileSystemStorage
 from django.test import SimpleTestCase
 from huey.exceptions import CancelExecution
 import requests
+from storages.backends.s3 import S3Storage
 
 from icosa.models import Asset, Format, Resource
 from icosa.models.format import (
@@ -158,6 +159,19 @@ class ExternalLocalizationTests(SimpleTestCase):
         self.assertIsNone(root.external_url)
         root.save.assert_called_once_with(update_fields=["external_url"])
         self.assertEqual(root.get_base_path(), "poly/A/")
+
+    def test_local_root_links_existing_s3_object_with_overwrites_enabled(self):
+        format, root, bin_resource = self.make_local_root_format()
+        storage = S3Storage(file_overwrite=True)
+        with (
+            patch.object(S3Storage, "bucket") as bucket,
+            patch.object(Resource._meta.get_field("file"), "storage", storage),
+        ):
+            bucket.Object.return_value.content_length = 0
+            Format.localize_external_resources(format)
+
+        bucket.Object.assert_called_once_with("poly/A/model.bin")
+        self.assertEqual(bin_resource.file.name, "poly/A/model.bin")
 
     def test_local_root_with_missing_file_alongside_is_refused(self):
         format, root, bin_resource = self.make_local_root_format()
