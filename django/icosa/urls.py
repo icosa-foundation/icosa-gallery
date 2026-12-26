@@ -1,3 +1,5 @@
+from math import ceil
+
 from django.conf import settings
 from django.urls import path
 from django.views.generic import RedirectView
@@ -5,6 +7,7 @@ from icosa.api.asset_collections import router as asset_collections_router
 from icosa.api.assets import router as assets_router
 from icosa.api.login import router as login_router
 from icosa.api.oembed import router as oembed_router
+from icosa.api.throttling import throttle_rules
 from icosa.api.users import router as users_router
 from icosa.jwt.authentication import JWTAuth
 from icosa.views import asset_collections as asset_collection_views
@@ -13,18 +16,13 @@ from icosa.views import autocomplete as autocomplete_views
 from icosa.views import main as main_views
 from icosa.views import moderation as moderation_views
 from ninja import NinjaAPI
-from ninja.throttling import AnonRateThrottle, AuthRateThrottle
+from ninja.errors import Throttled
 
 app_name = "icosa"
 
 handler403 = main_views.handler403
 handler404 = main_views.handler404
 handler500 = main_views.handler500
-
-throttle_rules = [
-    AnonRateThrottle("600/h"),
-    AuthRateThrottle("1000/h"),
-]
 
 api_servers = [
     {
@@ -47,6 +45,17 @@ else:
         urls_namespace="icosa:api",
         title="Icosa Gallery API",
     )
+
+
+@api.exception_handler(Throttled)
+def throttled(request, exc):
+    response = api.create_response(request, {"detail": str(exc)}, status=exc.status_code)
+    # A shared cache must not serve one client's 429 to another client.
+    response["Cache-Control"] = "private, no-store"
+    if exc.wait is not None:
+        response["Retry-After"] = str(ceil(exc.wait))
+    return response
+
 
 api.add_router("assets", assets_router, tags=["Assets"])
 api.add_router("collections", asset_collections_router, tags=["Collections"])

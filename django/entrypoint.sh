@@ -19,4 +19,4 @@ fi
 
 echo "Running in $DEPLOYMENT_ENV mode"
 python manage.py run_huey &
-uvicorn --host=0.0.0.0 --port=8000 django_project.asgi:application --lifespan off
+uvicorn --host=0.0.0.0 --port=8000 --limit-concurrency=25 django_project.asgi:application --lifespan off

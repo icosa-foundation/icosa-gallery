@@ -350,17 +350,33 @@ class Format(models.Model):
 
     @property
     def is_cors_allowed(self):
-        cors_allow_list = get_cached_cors_allow_list()
-        resources = self.get_all_resources()
-        cache_key = format_cors_cache_key(self.pk, [x.pk for x in resources], cors_allow_list)
+        return self.is_cors_allowed_for(get_cached_cors_allow_list())
 
-        is_allowed = cache.get(cache_key, None)
+    def _cors_resources(self):
+        # A SQL union would discard the resources prefetched for asset lists.
+        resources = list(self.resource_set.all())
+        if self.root_resource:
+            resources.append(self.root_resource)
+        return resources
+
+    def _cors_cache_key(self, resources, cors_allow_list):
+        return format_cors_cache_key(self.pk, {r.pk for r in resources}, cors_allow_list)
+
+    @staticmethod
+    def cached_cors_permissions(formats, cors_allow_list):
+        keys = [fmt._cors_cache_key(fmt._cors_resources(), cors_allow_list) for fmt in formats]
+        return cache.get_many(keys) if keys else {}
+
+    def is_cors_allowed_for(self, cors_allow_list, permissions=None):
+        resources = self._cors_resources()
+        cache_key = self._cors_cache_key(resources, cors_allow_list)
+        is_allowed = cache.get(cache_key) if permissions is None else permissions.get(cache_key)
 
         if is_allowed is not None:
             return is_allowed
 
         # We got nothing back from the cache; let's compute the value.
-        disallowed_list = [not x.is_cors_allowed for x in resources]
+        disallowed_list = [not x.is_cors_allowed_for(cors_allow_list) for x in resources]
         is_disallowed = any(disallowed_list)
 
         # NOTE(james): Purely so I leave parsing double-negatives in my head until the very end.

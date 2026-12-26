@@ -33,6 +33,8 @@ else:
         }
     }
 CACHE_MIDDLEWARE_SECONDS = 60
+# Ignore page entries stored before the session Vary header was applied.
+CACHE_MIDDLEWARE_KEY_PREFIX = "session-vary-v1"
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
@@ -58,6 +60,7 @@ ALLOWED_HOSTS = ["localhost", f"{DEPLOYMENT_HOST_WEB}", "host.containers.interna
 if DEPLOYMENT_ENV == "local":
     ALLOWED_HOSTS.append("*")
 
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 CSRF_TRUSTED_ORIGINS = [
     f"{DEPLOYMENT_SCHEME}*.127.0.0.1",
     f"{DEPLOYMENT_SCHEME}{DEPLOYMENT_HOST_WEB}",
@@ -189,15 +192,14 @@ MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.cache.UpdateCacheMiddleware",
     "django.middleware.common.CommonMiddleware",
-    "django.middleware.cache.FetchFromCacheMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "icosa.middleware.redirect.RemoveSlashMiddleware",
     "maintenance_mode.middleware.MaintenanceModeMiddleware",
+    "django.middleware.cache.FetchFromCacheMiddleware",
     # AxesMiddleware should be the last middleware in the MIDDLEWARE list.
     # It only formats user lockout messages and renders Axes lockout responses
     # on failed user authentication attempts from login views.
@@ -287,7 +289,7 @@ else:
             "OPTIONS": {
                 "pool": {
                     "min_size": 2,
-                    "max_size": 90,
+                    "max_size": 30,
                     "timeout": 30,
                 }
             },
@@ -454,6 +456,10 @@ if DEBUG_TOOLBAR_ENABLED:
     DEBUG_TOOLBAR_CONFIG = {
         "SHOW_TOOLBAR_CALLBACK": show_toolbar,
     }
+
+# Store responses only after all middleware (including sessions) has set Vary.
+# The debug toolbar above can reorder the middleware stack.
+MIDDLEWARE.insert(0, "django.middleware.cache.UpdateCacheMiddleware")
 
 # Enforced permissions settings
 IGNORE_PERMS = bool(os.environ.get("DJANGO_IGNORE_ENFORCED_PERMISSIONS", False))

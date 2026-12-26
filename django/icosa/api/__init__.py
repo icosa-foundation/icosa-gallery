@@ -146,6 +146,13 @@ class IcosaPagination(AsyncPaginationBase):
 
     items_attribute: str = "items"
 
+    @staticmethod
+    def _count_source(queryset):
+        # Keep DISTINCT for joins, but compare asset IDs instead of entire rows.
+        if isinstance(queryset, QuerySet) and queryset.model is Asset:
+            return queryset.values("pk")
+        return queryset
+
     def paginate_queryset(
         self,
         queryset,
@@ -167,20 +174,20 @@ class IcosaPagination(AsyncPaginationBase):
             page_token = DEFAULT_PAGE_TOKEN
 
         offset = (page_token - 1) * page_size
-        count = self._items_count(queryset)
-        if type(queryset) is list:
-            queryset_count = len(queryset)
-        else:
-            queryset_count = queryset.count()
+        items, count, has_next = self._get_page(queryset, offset, page_size, **params)
         pagination_data = {
-            self.items_attribute: queryset[offset : offset + page_size],
-            "totalSize": queryset_count,
+            self.items_attribute: items,
+            "totalSize": count,
         }
-        if offset + page_size < count:
+        if has_next:
             pagination_data.update({
                 "nextPageToken": str(page_token + 1),
             })
         return pagination_data
+
+    def _get_page(self, queryset, offset, page_size, **params):
+        count = self._items_count(self._count_source(queryset))
+        return queryset[offset : offset + page_size], count, offset + page_size < count
 
     async def apaginate_queryset(
         self,
@@ -202,7 +209,7 @@ class IcosaPagination(AsyncPaginationBase):
             page_token = DEFAULT_PAGE_TOKEN
 
         offset = (page_token - 1) * page_size
-        count = await self._aitems_count(queryset)
+        count = await self._aitems_count(self._count_source(queryset))
 
         if isinstance(queryset, QuerySet):
             items = [obj async for obj in queryset[offset : offset + page_size]]

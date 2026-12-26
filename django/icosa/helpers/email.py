@@ -14,9 +14,13 @@ class EmailThread(threading.Thread):
 
     def run(self):
         msg = EmailMessage(self.subject, self.message, to=self.recipient_list)
-        log_emails("to real", [msg])
         msg.content_subtype = "html"
+        email_log = log_emails("to real", [msg])[0]
+        email_log.success = False
+        email_log.save()  # NOTE(james): It's a shame the default is True
         msg.send()
+        email_log.success = True
+        email_log.save()
 
 
 def spawn_send_html_mail(subject, message, recipient_list):

@@ -168,3 +168,8 @@ def queue_localize_format(format_id: int) -> int:
             logger.error(f"[localize] Format {format_id} failed and will not be retried: {e}")
             raise CancelExecution(retry=False) from e
         raise
+
+
+@db_periodic_task(crontab(minute="*/5"))
+def clean_stuck_uploading():
+    Asset.clean_stuck_uploading()
