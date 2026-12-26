@@ -8,17 +8,21 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.management import CommandError, call_command
-from django.test import TestCase, override_settings
+from django.db import OperationalError, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from icosa.localization import History, new_batch, writer_lock
 from icosa.models import Asset, AssetOwner, Format, Resource
 from icosa.models.helpers import download_to_tempfile
-from icosa.tasks import queue_localize_format
+from icosa.tasks import localize_format, queue_localize_format
 
 
-@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
-class LocalizationHistoryTests(TestCase):
+class LocalizationFixture:
     def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(
+            CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+        ))
         directory = Path(self.enterContext(TemporaryDirectory()))
         self.history = directory / "batches"
         self.enterContext(override_settings(LOCALIZATION_HISTORY_DIR=self.history))
@@ -61,6 +65,58 @@ class LocalizationHistoryTests(TestCase):
         self.fmt.refresh_from_db()
         return (list(Resource.objects.order_by("pk").values()), self.fmt.zip_archive_url, self.asset.is_viewer_compatible)
 
+
+class LocalizationCommitTests(LocalizationFixture, TransactionTestCase):
+    # TestCase wraps tests in a transaction, which would hide the real commit.
+    def test_lost_commit_acknowledgement_keeps_files_for_retry_and_undo(self):
+        original = self.state()
+        batch = new_batch()
+        connection = transaction.get_connection()
+        commit = connection.commit
+
+        def lose_acknowledgement():
+            commit()
+            raise OperationalError("lost commit acknowledgement")
+
+        with patch.object(connection, "commit", side_effect=lose_acknowledgement):
+            with self.assertRaisesRegex(OperationalError, "lost commit acknowledgement"):
+                localize_format(self.fmt.pk, batch.name)
+
+        record = self.record().data
+        self.assertEqual(record["status"], "prepared")
+        paths = set(Resource.objects.values_list("file", flat=True))
+        self.assertEqual(paths, set(record["uploaded_files"]))
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(all(self.storage.exists(path) for path in paths))
+        self.assertEqual(localize_format(self.fmt.pk, batch.name), 0)
+        self.assertEqual(self.record().data["status"], "succeeded")
+        self.assertEqual(self.download.call_count, 2)
+        self.undo()
+        self.assertEqual(self.state(), original)
+
+    def test_failed_commit_keeps_rollback_uploads_identifiable_after_retry(self):
+        original = self.state()
+        batch = new_batch()
+        with patch.object(transaction.get_connection(), "commit", side_effect=OperationalError("commit failed")):
+            with self.assertRaisesRegex(OperationalError, "commit failed"):
+                localize_format(self.fmt.pk, batch.name)
+
+        self.assertEqual(self.state(), original)
+        record = self.record().data
+        self.assertEqual(record["status"], "prepared")
+        retained = record["uploaded_files"]
+        self.assertEqual(len(retained), 2)
+        self.assertTrue(all(self.storage.exists(path) for path in retained))
+        self.assertEqual(localize_format(self.fmt.pk, batch.name), 2)
+        retried = self.record().data
+        self.assertEqual(retried["status"], "succeeded")
+        self.assertEqual(retried["retained_uploads"], retained)
+        self.assertTrue(set(retained).isdisjoint(retried["uploaded_files"]))
+        self.undo()
+        self.assertEqual(self.state(), original)
+
+
+class LocalizationHistoryTests(LocalizationFixture, TestCase):
     def test_round_trip_download_and_dry_runs(self):
         original = self.state()
         self.localize("--dry-run")

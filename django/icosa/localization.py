@@ -128,8 +128,14 @@ class History:
         self.data = data
 
     def start(self, fmt, resources):
+        # A prepared attempt only restarts when the database still matches
+        # its original snapshot. Keep its files traceable across retries.
+        retained = self.data.get("retained_uploads", [])
+        if self.data.get("status") == "prepared":
+            retained = [*retained, *self.data["uploaded_files"]]
         self.save(
             "running", started_at=timestamp(), error=None, asset_id=fmt.asset_id,
+            retained_uploads=retained, uploaded_files=[],
             before=snapshot(fmt, resources), compatible_before=fmt.asset.is_viewer_compatible,
         )
 

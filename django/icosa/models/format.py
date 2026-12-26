@@ -220,10 +220,10 @@ class Format(models.Model):
         of the same relative path alongside it, and the format is refused if
         any is missing.
 
-        All downloads happen before anything is written, and the database is
-        only updated once every upload has succeeded, so a failure part way
-        through leaves the format unchanged and removes files uploaded by
-        that attempt. `download_kwargs` are passed to `download_to_tempfile`.
+        All downloads finish before uploads begin. Failed attempts clean up
+        new uploads until the transaction is ready to commit. From then on,
+        the database may reference the files even if commit raises an error.
+        `download_kwargs` are passed to `download_to_tempfile`.
 
         Returns the list of resources that were localized.
         """
@@ -273,7 +273,7 @@ class Format(models.Model):
         # Several resources may share a URL; each URL is fetched and stored once.
         tmp_files = {}
         saved_names = {}
-        uploaded_files = []
+        uploads_to_clean_up = []
         archive_dir = ""
         original_paths = {}
         original_values = {
@@ -328,7 +328,7 @@ class Format(models.Model):
                     # would run get_valid_name and mangle names (e.g. spaces)
                     # that other files in the format refer to.
                     saved_name = storage.save(name, File(tmp_files[url]))
-                    uploaded_files.append((storage, saved_name))
+                    uploads_to_clean_up.append((storage, saved_name))
                     if saved_name != name:
                         raise ExternalResourceLocalizeException(
                             f"Storage saved {name} as {saved_name}; relative references would break."
@@ -366,7 +366,10 @@ class Format(models.Model):
                     self.save(update_fields=["zip_archive_url"])
                 if history is not None:
                     # Persist the recovery record before allowing the DB commit.
-                    history.prepare(self, resources, [name for _, name in uploaded_files])
+                    history.prepare(self, resources, [name for _, name in uploads_to_clean_up])
+                # Leaving atomic() can raise even after the database committed.
+                # Disarm cleanup before that point, including for calls without history.
+                uploads_to_clean_up.clear()
         except BaseException:
             # BaseException so an interrupted run (Ctrl+C) also cleans up.
             for r in external:
@@ -376,7 +379,7 @@ class Format(models.Model):
             self.zip_archive_url = original_archive_url
             if root is not None:
                 root.external_url = original_root_url
-            for storage, saved_name in reversed(uploaded_files):
+            for storage, saved_name in reversed(uploads_to_clean_up):
                 # Keep going and re-raise the original error, not this one.
                 try:
                     storage.delete(saved_name)
