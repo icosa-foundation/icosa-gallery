@@ -290,26 +290,16 @@ class Asset(ModerationMixin):
         self.search_text = f"{self.name} {description} {tag_str} {self.owner.displayname}"
 
     def calc_is_viewer_compatible(self):
-        if not self.pk:
-            return False
-        preferred_format = self.preferred_viewer_format
-        if not preferred_format:
+        if not self.pk or not self.preferred_viewer_format:
             return False
 
-        # If this asset's preferred_format has a file managed by Django
-        # storage, or if any of the externally-hosted files' sources have been
-        # allowed by the site admin in django constance settings, then it will
-        # be viewable.
-        is_allowed = False
-
-        for format in self.format_set.all():
-            root = format.root_resource
-            if root is not None:
-                if root.file or root.is_cors_allowed:
-                    is_allowed = True
-                    break
-
-        return is_allowed
+        # Existing gallery saves accept any accessible root. Imported models
+        # can load local sidecars even when their metadata still points abroad.
+        for fmt in self.format_set.all():
+            root = fmt.root_resource
+            if root is not None and (root.file or root.is_cors_allowed):
+                return True
+        return False
 
     def denorm_format_types(self):
         if not self.pk:

@@ -16,6 +16,7 @@ from botocore.client import Config as BotoConfig
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+LOCALIZATION_HISTORY_DIR = Path(os.environ.get("DJANGO_LOCALIZATION_HISTORY_DIR", BASE_DIR / "localization_history"))
 if os.environ.get("DJANGO_DISABLE_CACHE"):
     CACHES = {
         "default": {
