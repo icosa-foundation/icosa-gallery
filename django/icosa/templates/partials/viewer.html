@@ -253,7 +253,27 @@
     const frameSceneControl = gui.add(guiParams, 'frameScene').name("Frame Scene");
     const wireframeControl = gui.add(guiParams, 'wireframe').name("Toggle Wireframe");
 
-    if (immNavigation) {
+    if (immNavigation && viewer.immModule?.mountIMMControls) {
+        const { mountIMMControls, assetControls } = viewer.immModule;
+        const transport = document.createElement("details");
+        const toggle = document.createElement("summary");
+        toggle.textContent = "Playback";
+        toggle.style.cssText = "cursor:pointer;width:fit-content;margin:0 auto 4px;padding:4px 14px;border-radius:16px;background:#131d29;color:white;";
+        transport.appendChild(toggle);
+        transport.open = true;
+        transport.setAttribute("aria-label", "IMM playback");
+        transport.style.cssText = "position:absolute;z-index:2;bottom:12px;left:50%;transform:translateX(-50%);width:min(320px, 74%);";
+        parentDiv.appendChild(transport);
+        // Keep the viewer's orbit, zoom and keyboard handlers out of the overlay.
+        for (const name of ["pointerdown", "mousedown", "wheel", "keydown", "touchstart"]) {
+            transport.addEventListener(name, event => event.stopPropagation());
+        }
+        const controls = assetControls(viewer.immAsset, pose => viewer.applyIMMAuthoredCamera(pose));
+        const dispose = mountIMMControls(controls, viewer.renderer, viewer.cameraRig, transport);
+        window.addEventListener("pagehide", event => {
+            if (!event.persisted) dispose();
+        });
+    } else if (immNavigation) {
         const immFolder = gui.addFolder('IMM Playback');
         const immParams = {
             chapter: 0,
